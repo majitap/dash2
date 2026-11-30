@@ -1,0 +1,49 @@
+.ops-plot {
+  position: relative;
+  width: 100%;
+  height: clamp(146px, 15vw, 194px);
+  min-width: 0;
+  outline: none;
+  border-radius: 4px;
+  touch-action: pan-y;
+  -webkit-tap-highlight-color: transparent;
+}
+
+.ops-plot:focus-visible {
+  outline: 2px solid #85e7c7;
+  outline-offset: 4px;
+}
+
+.ops-plot svg { display: block; width: 100%; height: 100%; overflow: visible; }
+.ops-plot .plot-axis {
+  fill: #a2b5c4;
+  font: 10px ui-monospace, "SFMono-Regular", Consolas, monospace;
+  font-variant-numeric: tabular-nums;
+}
+.ops-plot .plot-tooltip {
+  z-index: 2;
+  position: absolute;
+  top: 0;
+  left: 0;
+  min-width: 108px;
+  padding: 9px 11px;
+  border: 1px solid #567080;
+  border-radius: 8px;
+  background: #12232f;
+  box-shadow: 0 5px 18px #0005;
+  color: #eff8f6;
+  pointer-events: none;
+  font-size: 11px;
+  line-height: 1.5;
+}
+.ops-plot .plot-tooltip[hidden] { display: none; }
+.plot-tooltip time { display: block; margin-bottom: 4px; color: #dcece9; font-weight: 700; }
+.plot-tooltip .plot-value { display: flex; align-items: center; gap: 6px; color: #bdcfd9; }
+.plot-value b { margin-left: auto; color: #fff; font-variant-numeric: tabular-nums; }
+.plot-value i { width: 6px; height: 6px; border-radius: 50%; background: #70ebc7; }
+.plot-value:last-child i { background: #ff9c71; }
+.ops-plot .plot-empty { display: grid; height: 100%; place-items: center; color: #a2b5c4; font-size: 12px; }
+.ops-rack-illustration { display: block; width: 100%; height: 100%; }
+@media (max-width: 580px) {
+  .ops-plot { height: 153px; }
+}
