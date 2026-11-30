@@ -1,0 +1,96 @@
+/* Relay console – workspace chrome and overview composition. */
+:root{
+  --console-bg:#f5f6f9;--console-head:#fff;--console-panel:#fff;--console-rule:#d7dce6;
+  --console-text:#1d273b;--console-dim:#526076;--console-subtle:#eef1f7;--console-hilite:#435bb1;
+  --console-soft:#e6ebfa;--console-alert:#a13a45;--console-alert-bg:#fff0ee;--console-alert-line:#ebc7c4;
+  --console-trace:#596dba;--console-green:#16765a;--console-gutter:clamp(18px,3.65vw,66px);--console-width:1690px;
+}
+:root[data-theme="dark"]{
+  --console-bg:#11151f;--console-head:#141925;--console-panel:#1a202c;--console-rule:#333c4c;
+  --console-text:#f1f3fc;--console-dim:#abb6c9;--console-subtle:#1c2331;--console-hilite:#aebeff;
+  --console-soft:#29334b;--console-alert:#ffb4af;--console-alert-bg:#2c202a;--console-alert-line:#59404d;
+  --console-trace:#9eaef6;--console-green:#7edac1;
+}
+body{background:var(--console-bg);color:var(--console-text)}
+.console-mast{border-bottom:1px solid var(--console-rule);background:var(--console-head);color:var(--console-text)}
+.console-wrap,#main,.foot{width:100%;max-width:var(--console-width);margin-inline:auto;padding-inline:var(--console-gutter)}
+.console-wrap{display:flex;align-items:center;justify-content:space-between;gap:20px;min-height:73px}
+.console-brand,.console-nav,.console-tools,.console-search,.snapshot-chip,.appearance,.signal-sign,.signal-arrow,.scope-bar,.report-launch,.snapshot-time,.operating-line,.sum-reading{display:flex;align-items:center}
+.console-brand{flex:none;gap:10px;padding:0;min-height:48px;color:inherit;text-align:left}.console-brand img{border-radius:10px}
+.console-brand>span{font-size:26px;font-weight:725;line-height:.98;letter-spacing:-1.4px}
+.console-brand small{display:block;margin-top:5px;font-size:11px;letter-spacing:0;font-weight:500;color:var(--console-dim)}
+.console-nav{position:relative;align-self:stretch;gap:5px;min-width:0}.console-nav .navitem{position:relative;display:inline-flex;align-items:center;justify-content:center;gap:7px;padding:0 11px;min-height:45px;white-space:nowrap;font-size:14px;font-weight:580;color:var(--console-dim)}
+.console-nav .navitem:hover,.console-nav .navitem.selected{color:var(--console-text)}.console-nav .navitem.selected{font-weight:710}
+.console-nav .navitem.selected:after{left:11px;right:11px;bottom:0;height:3px;background:var(--console-hilite);border-radius:2px}
+.console-nav .navitem small{min-width:15px;text-align:center;line-height:18px;font-size:11px;letter-spacing:0;font-weight:650;background:var(--console-subtle);color:var(--console-dim);border-radius:3px}
+.console-tools{gap:10px}.console-tools button{color:var(--console-dim);border-radius:6px;font-size:13px;font-weight:580;min-height:36px}
+.console-search{gap:8px;padding:4px 8px 4px 10px;border:1px solid var(--console-rule);background:var(--console-subtle)}
+.console-search kbd{font-size:10px;background:var(--console-head);color:var(--console-dim);border-color:var(--console-rule)}
+.snapshot-chip{gap:6px;padding:4px 3px}.sample-marker{width:7px;height:7px;border:1.5px solid var(--console-dim);border-radius:50%}
+.appearance{justify-content:center;width:36px;border:1px solid var(--console-rule)}
+.console-tools button:hover{color:var(--console-text);background:var(--console-soft)}
+#main{padding-top:30px;padding-bottom:25px}
+.control-intro{display:flex;align-items:center;justify-content:space-between;gap:24px;margin-bottom:24px}
+.lead-body{min-width:0}.snapshot-time{gap:7px;font-size:13px;color:var(--console-dim);font-variant-numeric:tabular-nums}.snapshot-time b{font-weight:540}
+.time-mark{width:16px;height:2px;background:var(--console-hilite)}
+.control-intro h1{font-size:clamp(33px,3.3vw,57px);line-height:1.18;font-weight:690;letter-spacing:-.067em;margin:10px 0 9px;color:var(--console-text);word-break:keep-all}
+.control-intro h1 strong{font-weight:720;color:var(--console-hilite)}.operating-line{gap:11px;flex-wrap:wrap;font-size:14px;color:var(--console-dim)}
+.operating-line button{padding:0;color:inherit;text-underline-offset:4px}.operating-line button:hover{text-decoration:underline}
+.operating-line b{font-weight:650;color:var(--console-text);margin-left:2px}.operating-line i,.signal-content i{display:inline-block;width:3px;height:3px;background:currentColor;border-radius:50%;opacity:.65}
+.priority-signal{flex:0 1 365px;color:var(--console-text);background:var(--console-alert-bg);border:1px solid var(--console-alert-line);border-radius:10px}
+.priority-signal button{display:flex;align-items:center;text-align:left;width:100%;gap:12px;padding:14px;color:inherit;border-radius:inherit}
+.priority-signal button:hover strong{text-decoration:underline;text-underline-offset:4px}.signal-sign{flex:none;width:34px;height:38px;align-self:flex-start;justify-content:center;color:var(--console-alert)}
+.signal-content{min-width:0;flex:1}.signal-content strong,.signal-content small,.signal-content>span{display:block}.signal-content small{font-size:12px;color:var(--console-alert);font-weight:650}
+.signal-content strong{font-size:17px;font-weight:685;letter-spacing:-.035em;line-height:1.4;margin:3px 0}.signal-content>span{font-size:13px;color:var(--console-dim)}.signal-content i{margin:0 4px;vertical-align:middle}
+.signal-arrow{color:var(--console-alert)}.incident-quiet{display:flex;align-items:center;gap:7px;color:var(--console-dim);font-size:14px}
+.replay-detail-note{padding:11px 20px;color:var(--console-dim);background:var(--console-subtle);border-bottom:1px solid var(--console-rule);font-size:14px}
+.priority-signal{border-inline-start:3px solid var(--console-alert)}
+.scope-bar{justify-content:space-between;gap:10px;margin-bottom:12px}.scope-bar .field-pick{border-radius:6px;min-height:36px}.scope-bar .field-pick select{padding-block:7px}
+.report-launch{gap:7px;padding:7px 11px;min-height:36px;border:1px solid var(--console-rule);border-radius:6px;color:var(--console-text);background:var(--console-panel);font-weight:620;font-size:13px}
+.report-launch:hover{background:var(--console-soft)}
+.control-intro.is-view{margin-bottom:17px}.is-view h1{font-size:37px}.is-view p{color:var(--console-dim);font-size:15px}
+#flow-board{min-width:0}
+:root .period-summary{background:transparent;margin:20px 0 26px;border-block:1px solid var(--console-rule);padding:16px 0}
+html:root[data-theme] .period-summary{background:transparent}
+:root .period-summary button{padding:2px clamp(13px,1.85vw,32px);border-color:var(--console-rule);color:var(--console-text)}
+:root .period-summary button:hover{background:var(--console-subtle)}
+:root .period-summary .sum-name{color:var(--console-dim);font-size:14px;font-weight:585}
+.sum-reading{justify-content:space-between;gap:10px}
+.sum-reading b{font-size:clamp(26px,2.4vw,42px);font-weight:650;line-height:1.23;letter-spacing:-.055em;font-variant-numeric:tabular-nums;white-space:nowrap}
+.sum-reading em{font-size:.5em;font-weight:525}
+.metric-trace{width:clamp(38px,5.5vw,96px);max-width:32%;height:29px;align-self:center;color:var(--console-trace)}.period-summary button:nth-child(2) .metric-trace{color:var(--console-green)}
+.review-grid{display:grid;grid-template-columns:minmax(310px,.88fr) minmax(0,1.62fr);gap:20px;align-items:start;margin-bottom:20px}
+.ledger-grid{grid-template-columns:minmax(0,1.62fr) minmax(310px,.88fr);gap:20px}
+.review-grid .activity-host{border:1px solid var(--console-rule);border-radius:9px;overflow:hidden}
+.review-grid .ac-history{border-top:0}
+:root .hf-panel{align-self:stretch}.hf-heading h2,.runner-ledger h2,.vw-heading h2{letter-spacing:-.04em}
+:root .runner-ledger,:root .vw-panel,:root .hf-panel,:root .project-health{border-radius:9px}
+@media(min-width:1700px){.console-wrap{min-height:80px}#main{padding-top:36px}}
+@media(max-width:1120px){
+  .console-wrap{gap:10px}.console-nav{gap:0}.console-nav .navitem{padding:0 8px;font-size:13px;gap:5px}
+  .console-nav .navitem.selected:after{left:8px;right:8px}.console-tools{gap:7px}.console-search kbd{display:none}
+  .review-grid,.ledger-grid{gap:14px}.priority-signal{flex-basis:310px}
+}
+@media(max-width:900px){
+  .console-wrap{display:grid;grid-template-columns:1fr auto;gap:0 10px;padding-top:7px}
+  .console-brand{justify-self:start}.console-tools{grid-column:2;grid-row:1}.console-nav{grid-column:1/-1;grid-row:2;gap:11px;overflow-x:auto;scrollbar-width:none}
+  .console-nav::-webkit-scrollbar{display:none}.console-nav .navitem{min-height:44px;font-size:14px;padding:0 7px}
+  .console-nav .navitem:first-child{padding-left:0}.console-nav .navitem:first-child.selected:after{left:0}
+  .priority-signal{flex-basis:280px}.review-grid,.ledger-grid{grid-template-columns:1fr}
+}
+@media(max-width:650px){
+  :root{--console-gutter:16px}.console-wrap{padding-top:4px}.console-brand{gap:6px}.console-brand img{width:30px;height:30px}.console-brand>span{font-size:22px}
+  .console-brand small{font-size:10.5px;margin-top:4px}.console-nav{gap:0;justify-content:space-between}
+  .console-nav .navitem{font-size:13px;gap:3px;padding:0 4px}.console-nav .navitem>.icon{display:none}.console-nav .navitem small{font-size:10px;min-width:13px}
+  .console-tools .appearance,.console-tools .console-search{min-height:38px;width:38px;justify-content:center;padding:0}.console-search span{display:none}
+  #main{padding-top:19px}.control-intro{display:block;margin-bottom:14px}.control-intro h1{font-size:clamp(29px,6.9vw,39px);margin:6px 0 4px}
+  .snapshot-time{font-size:12px}.operating-line{font-size:13px;gap:8px}.priority-signal,.incident-quiet{margin-top:15px}
+  .priority-signal button{gap:7px;padding:10px 12px}.signal-sign{align-self:center;width:25px}.signal-content small{font-size:11px}
+  .signal-content strong{font-size:15px;margin:2px 0}.signal-content>span{font-size:12px}
+  .scope-bar{margin-bottom:10px}.scope-bar .field-pick select{min-height:35px}.scope-bar .filters{gap:5px}
+  .report-launch{font-size:13px;gap:5px;padding:6px 8px}
+  :root .period-summary{padding:0;margin:16px 0}.period-summary button:nth-child(3){border-left:0}
+  :root .period-summary button{padding:12px}.sum-reading b{font-size:28px}.metric-trace{width:40px;height:24px}
+  .control-intro.is-view h1{font-size:31px}.control-intro.is-view p{font-size:14px}
+}
+@media(max-width:365px){:root{--console-gutter:11px}.console-nav .navitem{font-size:12px}.report-launch>.icon{display:none}.operating-line{gap:5px;font-size:12px}.scope-bar .field-pick select{font-size:12px}.console-tools{gap:4px}}

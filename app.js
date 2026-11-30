@@ -1,11 +1,12 @@
 import {getData, projects} from './data.js';
-import {mountActivity} from './chart.js?rev=2';
-import {renderList, detailContent, recentPipelines, csvRows, pipelineComparison} from './views.js?rev=2';
+import {mountActivity} from './chart.js?rev=3';
+import {renderList, detailContent, recentPipelines, csvRows, pipelineComparison} from './views.js?rev=3';
 import {icon} from './icons.js';
-import {projectHealth} from './health.js?rev=2';
-import {triagePanel, handoffDetail, handoffEntries, handoffNotes, initHandoff} from './handoff.js?rev=2';
+import {projectHealth} from './health.js?rev=3';
+import {triagePanel, handoffDetail, handoffEntries, handoffNotes, initHandoff} from './handoff.js?rev=3';
+import {mountFlow} from './flow.js?rev=3';
 const screens = {
-  overview: {name:'교대 현황', icon:'overview'},
+  overview: {name:'관제실', icon:'overview'},
   pipelines: {name:'파이프라인', icon:'pipeline'},
   runners: {name:'러너', icon:'runner'},
   merges: {name:'병합 요청', icon:'merge'},
@@ -18,6 +19,7 @@ const overlay=document.querySelector('#overlay');
 let data;
 let searchItems=[];
 let chartDispose=()=>{};
+let flowDispose=()=>{};
 let noticeTimer;
 let lastDialogTrigger;
 const number=v=>Number(v).toLocaleString('ko-KR');
@@ -52,17 +54,58 @@ function go(view,opts={}) {
   location.hash=next;
 }
 function sidebar(){
-  rail.innerHTML=Object.entries(screens).map(([key,s])=>`<button data-nav="${key}" class="navitem ${key===state.view?'selected':''}" ${key===state.view?'aria-current="page"':''}>${s.name}</button>`).join('');
+  const counts={pipelines:data.metrics.running,incidents:data.metrics.openIncidents};
+  rail.innerHTML=Object.entries(screens).map(([key,s])=>`<button data-nav="${key}" class="navitem ${key===state.view?'selected':''}" ${key===state.view?'aria-current="page"':''}>${icon(s.icon,16)}<span>${s.name}</span>${counts[key]?`<small aria-label="${key==='pipelines'?'실행 중':'미해결'} ${counts[key]}건">${counts[key]}</small>`:''}</button>`).join('');
+  const active=rail.querySelector('.selected');
+  if(active&&rail.scrollWidth>rail.clientWidth)rail.scrollLeft=active.offsetLeft-rail.offsetLeft-rail.clientWidth/2+active.offsetWidth/2;
 }
 function topbar(){
-  document.querySelector('#bar').innerHTML=`<div class="mast-left"><button class="brand" data-nav="overview" aria-label="Relay 교대 현황"><img src="./assets/relay.svg" width="35" height="35" alt=""><b>Relay</b></button><span class="mast-rule"></span><span class="workspace-name">majitap <i>/</i> <strong>GitLab 운영실</strong></span></div><div class="mast-tools"><button class="global-search" data-action="search" aria-label="워크스페이스 검색">${icon('search',17)}<span>검색</span><kbd>${/Mac|iPhone|iPad/.test(navigator.platform)?'⌘ K':'Ctrl K'}</kbd></button><button class="mast-source" data-action="source" aria-label="예시 데이터 안내">${icon('info',15)}<span>예시 데이터</span></button></div>`;
+  const dark=document.documentElement.dataset.theme==='dark';
+  const symbol=dark?'<circle cx="12" cy="12" r="4"/><path d="M12 2v2m0 16v2M2 12h2m16 0h2M4.8 4.8l1.5 1.5m11.4 11.4 1.5 1.5m0-14.4-1.5 1.5M6.3 17.7l-1.5 1.5"/>':'<path d="M20 14.5A8.8 8.8 0 0 1 9.5 4 8.8 8.8 0 1 0 20 14.5Z"/>';
+  const shortcut=/Mac|iPhone|iPad/.test(navigator.platform)?'⌘ K':'Ctrl K';
+  document.querySelector('#bar').innerHTML=`<button class="console-search" data-action="search" aria-label="워크스페이스 검색">${icon('search',16)}<span>검색</span><kbd>${shortcut}</kbd></button><button class="snapshot-chip" data-action="source" aria-label="예시 스냅샷 안내"><span class="sample-marker"></span>예시 데이터</button><button class="appearance" data-action="theme" title="${dark?'라이트':'다크'} 테마로 전환" aria-label="${dark?'라이트':'다크'} 테마로 전환"><svg width="19" height="19" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" aria-hidden="true">${symbol}</svg></button>`;
+}
+function changeTheme(){
+  const next=document.documentElement.dataset.theme==='dark'?'light':'dark';
+  document.documentElement.dataset.theme=next;
+  try{localStorage.setItem('relay.appearance',next);}catch{}
+  document.querySelector('meta[name="theme-color"]').content=next==='dark'?'#121722':'#f5f6f9';
+  topbar();document.querySelector('[data-action="theme"]').focus({preventScroll:true});
 }
 function filters(){
   return `<div class="filters"><label class="field-pick"><span class="sr-only">프로젝트</span>${icon('folder',16)}<select id="project" aria-label="프로젝트"><option value="all">전체 프로젝트</option>${projects.map(p=>`<option value="${p.id}" ${state.project===p.id?'selected':''}>${p.name}</option>`).join('')}</select>${icon('chev',14)}</label><label class="field-pick"><span class="sr-only">조회 기간</span>${icon('calendar',16)}<select id="period" aria-label="조회 기간">${[1,7,14,30].map(d=>`<option value="${d}" ${state.period===d?'selected':''}>${d===1?'오늘':`최근 ${d}일`}</option>`).join('')}</select>${icon('chev',14)}</label></div>`;
 }
+function snapshotTime(){
+  const date=new Date(data.asOf);
+  const day=new Intl.DateTimeFormat('ko-KR',{month:'long',day:'numeric',weekday:'long',timeZone:'Asia/Seoul'}).format(date);
+  const time=new Intl.DateTimeFormat('en-GB',{hour:'2-digit',minute:'2-digit',hour12:false,timeZone:'Asia/Seoul'}).format(date);
+  return `${day} <b>${time} KST</b>`;
+}
+function incidentSpotlight(){
+  const outstanding=data.incidents.filter(i=>i.status!=='resolved').sort((a,b)=>Number(b.severity==='critical')-Number(a.severity==='critical')||b.createdAt.localeCompare(a.createdAt));
+  const issue=outstanding[0];
+  if(!issue)return `<aside class="incident-quiet">${icon('check',18)} 선택한 프로젝트에 미해결 인시던트가 없습니다.</aside>`;
+  const severity=issue.severity==='critical'?'높음':'보통';
+  const status=issue.status==='monitoring'?'모니터링 중':'조사 중';
+  return `<aside class="priority-signal" aria-label="우선 확인할 인시던트"><button data-detail="incident:${issue.id}"><span class="signal-sign">${icon('incident',22)}</span><span class="signal-content"><small>INC-${issue.id} <i></i> 심각도 ${severity} <i></i> ${status}</small><strong>${safe(issue.title)}</strong><span>${safe(issue.projectName)} <i></i> ${safe(issue.owner)} 담당</span></span><span class="signal-arrow">${icon('right',16)}</span></button></aside>`;
+}
 function intro(){
-  const date=new Intl.DateTimeFormat('ko-KR',{month:'long',day:'numeric',weekday:'long',timeZone:'Asia/Seoul'}).format(new Date(data.asOf));
-  return `<section class="intro"><div class="intro-left"><h1>${screens[state.view].name}</h1><p>${date} <span>18:30 KST</span> 기준<small class="mobile-demo">예시 데이터</small></p></div><div class="intro-tools">${filters()}${state.view==='overview'?`<button data-action="report" class="primary-action">${docIcon()}인계서 작성</button>`:''}</div></section>`;
+  const overview=state.view==='overview';
+  const counts=data.metrics;
+  const subtitles={pipelines:`${labelPeriod()}의 실행 ${number(counts.total)}건 중 ${counts.failed}건 실패`,runners:`온라인 ${data.runners.filter(r=>r.status==='online').length}대 / 전체 ${data.runners.length}대`,merges:`열린 병합 요청 ${counts.openMRs}건`,incidents:`미해결 인시던트 ${counts.openIncidents}건`};
+  const online=data.runners.filter(r=>r.status==='online').length;
+  const title=counts.running?`파이프라인 <strong>${number(counts.running)}건</strong> 실행 중`:'현재 실행 중인 파이프라인이 없습니다';
+  const scope=state.project==='all'?'전체 프로젝트':state.project;
+  return `<section class="control-intro ${overview?'is-overview':'is-view'}"><div class="lead-body"><div class="snapshot-time"><span class="time-mark"></span>${snapshotTime()}</div><h1>${overview?title:screens[state.view].name}</h1>${overview?`<div class="operating-line"><button data-nav="pipelines" data-to-status="pending">러너 대기 <b>${counts.pending}건</b></button><i></i><button data-nav="runners">온라인 러너 <b>${online}대</b></button><i></i><span>${safe(scope)}</span></div>`:`<p>${subtitles[state.view]}</p>`}</div>${overview?incidentSpotlight():''}</section><div class="scope-bar">${filters()}${overview?`<button data-action="report" class="report-launch">${docIcon()}<span>인계서 작성</span></button>`:''}</div>`;
+}
+function sparkline(key){
+  const values=data.series.map(s=>s[key]||0);
+  if(values.length<2)return '';
+  const lo=Math.min(...values),hi=Math.max(...values);
+  const xy=values.map((v,i)=>[2+78*i/(values.length-1),28-(v-lo)*22/(hi-lo||1)]);
+  const points=xy.map(([x,y])=>`${x.toFixed(1)},${y.toFixed(1)}`).join(' ');
+  const [x,y]=xy.at(-1);
+  return `<svg class="metric-trace" viewBox="0 0 84 34" aria-hidden="true"><polyline points="${points}" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round" stroke-linecap="round"/><circle cx="${x}" cy="${y}" r="2.4" fill="currentColor"/></svg>`;
 }
 function docIcon(){
   return '<svg class="icon" aria-hidden="true" width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linejoin="round"><path d="M5 3h10l4 4v14H5zM15 3v5h4M8 12h8m-8 4h6"/></svg>';
@@ -78,7 +121,7 @@ function summary(){
   ];
   return `<section class="period-summary" aria-label="${labelPeriod()} 운영 지표">${specs.map(([key,title,value,unit,status])=>{
     const change=Number((m[key]-prior[key]).toFixed(1));
-    return `<button data-nav="pipelines" data-to-status="${status}"><span class="sum-name">${title}</span><b>${value}</b><small>이전 ${state.period}일 대비 <strong>${change>0?'+':change<0?'−':''}${Math.abs(change)}${unit}</strong></small></button>`;
+    return `<button data-nav="pipelines" data-to-status="${status}"><span class="sum-name">${title}</span><span class="sum-reading"><b>${value}</b>${sparkline(key)}</span><small>이전 ${state.period}일 대비 <strong>${change>0?'+':change<0?'−':''}${Math.abs(change)}${unit}</strong></small></button>`;
   }).join('')}</section>`;
 }
 function runnerLedger(){
@@ -88,16 +131,8 @@ function runnerLedger(){
   return `<section class="runner-ledger"><header><h2>러너 배정 현황</h2><button class="text-action" data-nav="runners">전체 보기</button></header><p class="runner-summary">사용 가능 <b>${sum('capacity')-sum('active')}</b> / ${sum('capacity')} 슬롯</p><ul>${rs.map(r=>`<li><button data-detail="runner:${r.id}"><span class="runner-name">${r.name}<small>${r.pool}</small></span><span class="runner-state"><span class="slot-strip ${r.status==='paused'?'paused':''}" aria-hidden="true">${Array.from({length:r.capacity},(_,n)=>`<i class="${n<r.active?'busy':''}"></i>`).join('')}</span><span>${r.status==='paused'?'일시 정지':`${r.active} / ${r.capacity} 사용`}</span></span></button></li>`).join('')}</ul></section>`;
 }
 function overview(){
-  return `<div class="desk-grid"><section id="activity" class="activity-host" aria-label="파이프라인 실행 기록"></section>${triagePanel(data)}</div>${summary()}<div class="ledger-grid">${recentPipelines(data)}${runnerLedger()}</div>${projectHealth(data,projects)}`;
+  return `<div id="flow-board"></div>${summary()}<div class="review-grid">${triagePanel(data)}<div id="activity" class="activity-host"></div></div><div class="ledger-grid">${recentPipelines(data)}${runnerLedger()}</div>${projectHealth(data,projects)}`;
 }
-const compactDesk=window.matchMedia('(max-width: 900px)');
-function orderDesk(){
-  const desk=main.querySelector('.desk-grid');
-  if(!desk)return;
-  const first=desk.querySelector(compactDesk.matches?'[data-triage-panel]':'#activity');
-  if(first && desk.firstElementChild!==first)desk.prepend(first);
-}
-compactDesk.addEventListener('change',orderDesk);
 function notify(message){
   clearTimeout(noticeTimer);
   const el=document.getElementById('notice');el.textContent=message;
@@ -150,12 +185,12 @@ function clearComparison(){
   document.querySelector('[data-compare-run]')?.focus();
 }
 function render() {
-  chartDispose();chartDispose=()=>{};
+  chartDispose();flowDispose();chartDispose=()=>{};flowDispose=()=>{};
   data=getData(state.period,state.project);
   sidebar();topbar();
   main.innerHTML=intro()+(state.view==='overview'?overview():`<div id="listing">${renderList(state.view,data,state)}</div>`);
   if(state.view==='overview'){
-    orderDesk();
+    flowDispose=mountFlow(document.querySelector('#flow-board'),data,projects)||(()=>{});
     chartDispose=mountActivity(document.querySelector('#activity'),data,projects)||(()=>{});
   }
   document.title=`${screens[state.view].name} · Relay`;
@@ -174,11 +209,12 @@ function openDialog(type,heading,body,focusSelector) {
   document.body.classList.add('modal-open');
   (overlay.querySelector(focusSelector||'.dialog-top button'))?.focus();
 }
-function openDetail(key){
+function openDetail(key,historical=false){
   const [kind,id]=key.split(':');
   const item=data[kindList[kind]]?.find(i=>String(i.id)===id);
   if(!item)return;
-  openDialog('drawer',`${kindName[kind]} 상세`,detailContent(kind,item,data)+handoffDetail(kind,item));
+  const caption=historical?`<p class="replay-detail-note">이 실행의 상세 기록은 ${snapshotTime()} 기준입니다.</p>`:'';
+  openDialog('drawer',`${kindName[kind]} 상세`,caption+detailContent(kind,item,data)+handoffDetail(kind,item));
 }
 function openSource(){
   openDialog('info-modal','워크스페이스 정보',`<div class="source-body"><img src="./assets/relay.svg" width="51" height="51" alt=""><h2>Relay</h2><p>GitLab Self-Managed 환경의 CI/CD 운영을 살펴볼 수 있는 공개 데모입니다. 프로젝트, 실행 기록과 인시던트에는 예시 데이터를 사용합니다.</p><dl><div><dt>워크스페이스</dt><dd>majitap</dd></div><div><dt>데이터 기준</dt><dd>2026.11.30 18:30 KST</dd></div><div><dt>프로젝트</dt><dd>${projects.length}개</dd></div></dl><a href="https://github.com/majitap/dash2" target="_blank" rel="noopener">GitHub 저장소 열기 ${icon('up',15)}</a></div>`);
@@ -223,10 +259,10 @@ document.addEventListener('click',e=>{
   if(ds.projectPipelines){go('pipelines',{project:ds.projectPipelines});return;}
   if(ds.nav){go(ds.nav,{status:ds.toStatus});return;}
   if(ds.projectLink){go('overview',{project:ds.projectLink});return;}
-  if(ds.detail){openDetail(ds.detail);return;}
+  if(ds.detail){openDetail(ds.detail,ds.flowHistorical==='true');return;}
   if(ds.page!==undefined){state.page=Number(ds.page);listOnly();document.querySelector('.vw-page-list [aria-current="page"]')?.focus();return;}
   if(ds.export!==undefined){downloadCsv();return;}
-  ({report,'report-copy':copyReport,'report-file':fileReport,source:openSource,search,dismiss:()=>overlay.close()})[ds.action]?.();
+  ({theme:changeTheme,report,'report-copy':copyReport,'report-file':fileReport,source:openSource,search,dismiss:()=>overlay.close()})[ds.action]?.();
 });
 document.addEventListener('change',e=>{
   if(e.target.matches('[data-compare-run]')){
