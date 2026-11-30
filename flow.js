@@ -139,7 +139,7 @@ export function mountFlow(container,data,projects) {
   board.className='fl-board';
   board.setAttribute('aria-labelledby',uid+'-title');
   board.innerHTML=`<header class="fl-head">
-    <div class="fl-heading"><h2 id="${uid}-title">배포 흐름도</h2><p class="fl-subtitle">프로젝트별 최근 실행 · 경로를 눌러 작업 기록 보기</p></div>
+    <div class="fl-heading"><h2 id="${uid}-title">프로젝트별 최근 실행</h2><p class="fl-subtitle">경로를 누르면 단계별 작업 기록이 열립니다.</p></div>
     <div class="fl-filter" role="group" aria-label="표시할 실행"><button type="button" data-flow-filter="all" aria-pressed="true">전체 <b>${lanes.length}</b></button><button type="button" data-flow-filter="issue" aria-pressed="false" title="선택한 실행이 실패했거나 대기 중인 프로젝트">${glyph(symbols.filter)}문제 구간 <b></b></button></div>
     </header>
     <div class="fl-grid"><div class="fl-columns"><span class="fl-project-col">프로젝트</span>

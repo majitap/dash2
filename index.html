@@ -1,53 +1,48 @@
 <!doctype html>
-<html lang="ko" data-theme="dark">
+<html lang="ko" data-theme="light">
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width,initial-scale=1">
-  <meta name="theme-color" content="#0d1520">
-  <meta name="description" content="GitLab 배포 관제실. 프로젝트별 파이프라인의 최근 30분을 재생하고, 실패한 작업과 인시던트를 확인하는 한국어 CI/CD 데모입니다.">
+  <meta name="theme-color" content="#fafafa">
+  <meta name="description" content="Relay에서 배포 현황과 러너 용량을 확인하고, 최근 실행을 재생하고, 교대 인계서를 작성하는 한국어 GitLab 대시보드입니다.">
   <title>배포 관제 · Relay</title>
   <script>
     try {
-      const rail = localStorage.getItem('relay.rail');
-      if (rail === 'compact' || rail === 'wide') document.documentElement.dataset.rail = rail;
-      if (localStorage.getItem('relay.appearance') === 'light') {
-        document.documentElement.dataset.theme = 'light';
-        document.querySelector('meta[name="theme-color"]').content = '#fbfcfe';
+      if (localStorage.getItem('relay.appearance') === 'dark') {
+        document.documentElement.dataset.theme = 'dark';
+        document.querySelector('meta[name="theme-color"]').content = '#1d1d1f';
       }
     } catch {}
   </script>
-  <link rel="icon" href="./assets/relay.svg?rev=4" type="image/svg+xml">
+  <link rel="icon" href="./assets/relay.svg?rev=5" type="image/svg+xml">
   <link rel="preload" href="./assets/nanum-barun-gothic-regular.woff2" as="font" type="font/woff2" crossorigin>
-  <link rel="stylesheet" href="./style.css?rev=4">
-  <link rel="stylesheet" href="./chart.css?rev=4">
-  <link rel="stylesheet" href="./views.css?rev=4">
-  <link rel="stylesheet" href="./health.css?rev=4">
-  <link rel="stylesheet" href="./handoff.css?rev=4">
-  <link rel="stylesheet" href="./flow.css?rev=4">
-  <link rel="stylesheet" href="./theme.css?rev=4">
-  <link rel="stylesheet" href="./console.css?rev=4">
-  <link rel="stylesheet" href="./volume.css?rev=4">
-  <link rel="stylesheet" href="./typography.css?rev=4">
-  <link rel="modulepreload" href="./flow.js?rev=4">
-  <link rel="modulepreload" href="./volume.js?rev=4">
-  <script type="module" src="./app.js?rev=4"></script>
+  <link rel="stylesheet" href="./style.css?rev=5">
+  <link rel="stylesheet" href="./chart.css?rev=5">
+  <link rel="stylesheet" href="./views.css?rev=5">
+  <link rel="stylesheet" href="./health.css?rev=5">
+  <link rel="stylesheet" href="./handoff.css?rev=5">
+  <link rel="stylesheet" href="./flow.css?rev=5">
+  <link rel="stylesheet" href="./theme.css?rev=5">
+  <link rel="stylesheet" href="./console.css?rev=5">
+  <link rel="stylesheet" href="./volume.css?rev=5">
+  <link rel="stylesheet" href="./typography.css?rev=5">
+  <link rel="stylesheet" href="./studio.css?rev=5">
+  <link rel="stylesheet" href="./studio-tools.css?rev=5">
+  <link rel="modulepreload" href="./flow.js?rev=5">
+  <link rel="modulepreload" href="./volume.js?rev=5">
+  <script type="module" src="./app.js?rev=5"></script>
 </head>
 <body>
   <a class="skip" href="#main">본문으로 건너뛰기</a>
-  <div class="workspace-shell">
-    <aside class="workspace-nav" aria-label="워크스페이스 메뉴">
-      <button class="console-brand" data-nav="overview" aria-label="Relay 배포 관제"><img src="./assets/relay.svg?rev=4" width="42" height="42" alt=""><span>Relay<small>GitLab 관제</small></span></button>
-      <div class="rail-caption">워크스페이스</div>
-      <nav id="rail" class="console-nav" aria-label="주 메뉴"></nav>
-      <div class="rail-projects"><div class="rail-caption">프로젝트</div><div id="project-rail"></div></div>
-      <div class="rail-tail"><button class="rail-collapse" data-action="collapse" aria-controls="rail"></button></div>
-    </aside>
-    <div class="workspace-body">
-      <header class="workspace-top"><div class="location"><span>majitap</span><i aria-hidden="true">/</i><b id="route-title">관제실</b></div><div id="bar" class="console-tools"></div></header>
-      <main id="main" tabindex="-1"></main>
-      <footer class="foot"><span>Relay <span>/</span> majitap</span><button data-action="source">예시 데이터 안내</button><a href="https://github.com/majitap/dash2">GitHub 저장소</a></footer>
+  <header class="global-header" id="global-header">
+    <div class="mast-row">
+      <button class="studio-brand" data-nav="overview" aria-label="Relay 관제실 홈"><img src="./assets/relay.svg?rev=5" width="24" height="24" alt=""><span>Relay</span></button>
+      <nav id="rail" class="global-links" aria-label="주 메뉴"></nav>
+      <div id="bar" class="global-tools"></div>
     </div>
-  </div>
+  </header>
+  <main id="main" class="studio-main" tabindex="-1"></main>
+  <footer class="studio-footer"><div><button data-nav="overview" class="footer-wordmark">Relay</button><span>GitLab 운영 워크스페이스</span><button data-action="source">예시 데이터 안내</button><a href="https://github.com/majitap/dash2">GitHub 저장소</a></div></footer>
   <dialog id="overlay"></dialog>
   <div id="notice" class="toast" aria-live="polite"></div>
   <noscript>실행 기록과 필터를 보려면 브라우저의 JavaScript를 켜 주세요.</noscript>

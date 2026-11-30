@@ -11,10 +11,10 @@ const stateInfo = {
   investigating:['조사 중','negative','search'], monitoring:['관찰 중','amber','pulse'], resolved:['해결됨','positive','check'],
 };
 const viewInfo = {
-  pipelines:{key:'pipelines',kind:'pipeline',title:'파이프라인 실행 내역',placeholder:'ID, 커밋, 브랜치 검색',statuses:['success','running','failed','pending','canceled','deployed']},
-  runners:{key:'runners',kind:'runner',title:'러너 인스턴스',placeholder:'이름, 풀, 태그 검색',statuses:['online','paused']},
-  merges:{key:'mergeRequests',kind:'merge',title:'병합 요청 목록',placeholder:'제목, 프로젝트, 작성자 검색',statuses:['opened','merged','closed']},
-  incidents:{key:'incidents',kind:'incident',title:'인시던트 기록',placeholder:'제목, 프로젝트, 담당자 검색',statuses:['investigating','monitoring','resolved']},
+  pipelines:{key:'pipelines',kind:'pipeline',title:'실행 기록',placeholder:'ID, 커밋, 브랜치 검색',statuses:['success','running','failed','pending','canceled','deployed']},
+  runners:{key:'runners',kind:'runner',title:'인스턴스 목록',placeholder:'이름, 풀, 태그 검색',statuses:['online','paused']},
+  merges:{key:'mergeRequests',kind:'merge',title:'요청 목록',placeholder:'제목, 프로젝트, 작성자 검색',statuses:['opened','merged','closed']},
+  incidents:{key:'incidents',kind:'incident',title:'대응 기록',placeholder:'제목, 프로젝트, 담당자 검색',statuses:['investigating','monitoring','resolved']},
 };
 const paths = {
   check:'<path d="m3.5 8 3 3 6-6"/>', x:'<path d="m4.5 4.5 7 7m0-7-7 7"/>', play:'<path d="m5.4 3.6 7 4.4-7 4.4z"/>',
@@ -71,6 +71,14 @@ function projectMark(id) {
 function titleCell(kind,item,secondary) {
   return `<td class="vw-title-cell">${openItem(kind,item,`<span class="vw-record-title">${escape(item.title)}</span><span class="vw-subline">${secondary}</span><span class="vw-inline-project">${projectMark(item.projectId)}</span>`)}</td>`;
 }
+function stageStrip(jobs) {
+  const labels=jobs.map(job=>`${job.label} ${stateInfo[job.status][0]}`);
+  const steps=jobs.map((job,i)=>{
+    const [,tone,sign]=stateInfo[job.status];
+    return `<span class="vw-step vw-${tone}" title="${escape(labels[i])}">${icon(sign,11)}</span>`;
+  });
+  return `<span class="vw-stage-strip" role="img" aria-label="${escape(labels.join(', '))}">${steps.join('')}</span>`;
+}
 function pipelineTable(list,data,options={},compact=false) {
   const selected = options.compareIds || [];
   function selection(p) {
@@ -79,9 +87,9 @@ function pipelineTable(list,data,options={},compact=false) {
     return `<td class="vw-check-col"><label class="vw-check"><input type="checkbox" data-compare-run="${p.id}" aria-label="파이프라인 #${p.id} 비교 선택" ${checked?'checked':''} ${selected.length>=2&&!checked?'disabled':''}></label></td>`;
   }
   const rows = list.map(p=>`<tr${!compact&&selected.includes(p.id)?' class="vw-selected"':''}>${selection(p)}${titleCell('pipeline',p,`<b>#${p.id}</b><span class="vw-sub-sep">·</span>${icon('branch',11)}<span>${escape(p.ref)}</span>`)}
-    <td class="vw-project-col">${projectMark(p.projectId)}</td><td>${badge(p.status)}</td>
+    <td class="vw-project-col">${projectMark(p.projectId)}</td>${compact?'':`<td class="vw-progress-col">${stageStrip(p.jobs)}</td>`}<td>${badge(p.status)}</td>
     <td class="vw-duration-col vw-numeric">${p.status==='pending'?'—':formatDuration(p.duration)}</td><td class="vw-time-col" title="${displayDate(p.createdAt)}">${ago(p.createdAt,data.asOf)}</td></tr>`).join('');
-  return `<div class="vw-table-wrap"><table class="vw-table ${compact?'vw-compact':'vw-selectable'}"><thead><tr>${compact?'':'<th scope="col" class="vw-check-col">선택</th>'}<th scope="col">파이프라인</th><th scope="col" class="vw-project-col">프로젝트</th><th scope="col">상태</th><th scope="col" class="vw-duration-col">소요 시간</th><th scope="col" class="vw-time-col">시작 시각</th></tr></thead><tbody>${rows}</tbody></table></div>`;
+  return `<div class="vw-table-wrap"><table class="vw-table ${compact?'vw-compact':'vw-selectable'}"><thead><tr>${compact?'':'<th scope="col" class="vw-check-col">선택</th>'}<th scope="col">파이프라인</th><th scope="col" class="vw-project-col">프로젝트</th>${compact?'':'<th scope="col" class="vw-progress-col">단계 진행</th>'}<th scope="col">상태</th><th scope="col" class="vw-duration-col">소요 시간</th><th scope="col" class="vw-time-col">시작 시각</th></tr></thead><tbody>${rows}</tbody></table></div>`;
 }
 function mergeTable(list,data) {
   const rows = list.map(item=>`<tr>${titleCell('merge',item,`<b>!${item.id}</b><span class="vw-sub-sep">·</span>${escape(item.ref)}`)}<td class="vw-project-col">${projectMark(item.projectId)}</td><td>${badge(item.status)}</td><td class="vw-duration-col">${escape(item.author)}</td><td class="vw-time-col">${ago(item.createdAt,data.asOf)}</td></tr>`).join('');
@@ -121,11 +129,12 @@ function compareControls(ids=[]) {
   return `<div class="vw-compare-bar"><span class="vw-selection-count" role="status"><strong>${ids.length} / 2</strong> 선택<span class="vw-selection-ids">${names}</span></span><div class="vw-compare-actions">${ids.length?'<button class="vw-clear" type="button" data-clear-comparison>선택 해제</button>':''}<button type="button" class="vw-compare-open" data-open-comparison ${ids.length===2?'':'disabled'}>두 실행 비교</button></div></div>`;
 }
 function pagination(total,page) {
-  const pages = Math.max(1,Math.ceil(total/pageSize));
+  if (total<=pageSize) return '';
+  const pages = Math.ceil(total/pageSize);
   const lo = Math.max(1,Math.min(page-1,pages-2));
   const numbers = Array.from({length:Math.min(3,pages)},(_,i)=>lo+i);
-  const nav = pages>1 ? `<nav class="vw-page-list" aria-label="목록 페이지"><button type="button" data-page="${page-1}" ${page===1?'disabled':''} aria-label="이전 페이지">${icon('prev',13)}</button>${numbers.map(n=>`<button type="button" data-page="${n}" ${n===page?'aria-current="page"':''}>${n}</button>`).join('')}<button type="button" data-page="${page+1}" ${page===pages?'disabled':''} aria-label="다음 페이지">${icon('next',13)}</button></nav>` : '';
-  return `<div class="vw-pagination"><span>총 <strong>${counts.format(total)}</strong>건${total?' 중 '+counts.format((page-1)*pageSize+1)+'–'+counts.format(Math.min(total,page*pageSize))+'건':''}</span>${nav}</div>`;
+  const nav = `<nav class="vw-page-list" aria-label="목록 페이지"><button type="button" data-page="${page-1}" ${page===1?'disabled':''} aria-label="이전 페이지">${icon('prev',13)}</button>${numbers.map(n=>`<button type="button" data-page="${n}" ${n===page?'aria-current="page"':''}>${n}</button>`).join('')}<button type="button" data-page="${page+1}" ${page===pages?'disabled':''} aria-label="다음 페이지">${icon('next',13)}</button></nav>`;
+  return `<div class="vw-pagination"><span>총 <strong>${counts.format(total)}</strong>건 중 ${counts.format((page-1)*pageSize+1)}–${counts.format(Math.min(total,page*pageSize))}건</span>${nav}</div>`;
 }
 export function renderList(view,data,options={}) {
   const config = viewInfo[view];
@@ -134,7 +143,8 @@ export function renderList(view,data,options={}) {
   const page = Math.max(1,Math.min(Number(options.page)||1,Math.ceil(filtered.length/pageSize)));
   const list = filtered.slice((page-1)*pageSize,page*pageSize);
   const render = {pipelines:pipelineTable,runners:runnerCards,merges:mergeTable,incidents:incidentTable}[view];
-  return `<section class="vw-panel"><div class="vw-heading"><h2>${config.title} <span class="vw-count">${counts.format(filtered.length)}</span></h2>${view==='pipelines'?`<button type="button" class="vw-export" data-export>${icon('download',14)} CSV 내보내기</button>`:''}</div>${controls(view,options)}${view==='pipelines'?compareControls(options.compareIds):''}${list.length?render(list,data,options):empty}${pagination(filtered.length,page)}</section>`;
+  const count=`${counts.format(filtered.length)}${view==='runners'?'대':'건'}`;
+  return `<section class="vw-panel"><div class="vw-heading"><h2>${config.title} <span class="vw-count">${count}</span></h2>${view==='pipelines'?`<button type="button" class="vw-export" data-export>${icon('download',14)} CSV 내보내기</button>`:''}</div>${controls(view,options)}${view==='pipelines'?compareControls(options.compareIds):''}${list.length?render(list,data,options):empty}${pagination(filtered.length,page)}</section>`;
 }
 export function csvRows(data,options={}) {
   return [['ID','프로젝트','제목','상태','브랜치','커밋','작성자','트리거','환경','시작 (UTC)','종료 (UTC)','소요 시간 (초)'],...searchAndFilter('pipelines',data,options).map(p=>[p.id,p.projectName,p.title,stateInfo[p.status][0],p.ref,p.sha,p.author,sourceNames[p.source],p.environment||'',p.createdAt,p.finishedAt||'',p.duration])];
