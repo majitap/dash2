@@ -1,227 +1,304 @@
-const chartCleanup = new WeakMap();
-let nextGraphicId = 0;
-const mint = '#70ebc7';
-const coral = '#ff9c71';
+const minute = 60_000;
+const windows = [[30, '30분'], [120, '2시간'], [360, '6시간']];
+const names = {success:'성공', failed:'실패', running:'실행 중', pending:'대기', canceled:'취소'};
+const palette = {success:'#297667', failed:'#b74735', running:'#245891', pending:'#866b37', canceled:'#758087'};
+let sequence = 0;
 
-function html(text) {
-  return String(text).replace(/[&<>"']/g, character => ({
-    '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;'
-  })[character]);
+function safe(value) {
+  return String(value).replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'})[c]);
+}
+function kst(time) { return new Date(time + 9 * 60 * minute).toISOString().slice(11,16); }
+function elapsed(seconds) {
+  const mins = Math.floor(seconds / 60), secs = seconds % 60;
+  return mins ? `${mins}분 ${secs}초` : `${secs}초`;
+}
+function sign(state) {
+  const shapes = {
+    success:'<path d="m2 4.1 1.5 1.5L6.5 2.4"/>',
+    failed:'<path d="m2.4 2.4 3.2 3.2m0-3.2L2.4 5.6"/>',
+    running:'<path d="m2.4 1.8 2.1 2.2-2.1 2.2m2.2-4.4L6.7 4 4.6 6.2"/>',
+    pending:'<path d="M2.8 1.8v4.4m2.4-4.4v4.4"/>',
+    canceled:'<path d="M1.9 4h4.2"/>'
+  };
+  return `<svg viewBox="0 0 8 8" fill="none" stroke="currentColor" stroke-width="1.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${shapes[state] || shapes.canceled}</svg>`;
+}
+function legend(states) {
+  return `<div class="ac-legend">${states.map(s=>`<span><i class="ac-symbol ac-${s}">${sign(s)}</i>${names[s]}</span>`).join('')}</div>`;
 }
 
-function count(value) {
-  return Number.isFinite(Number(value)) ? Math.max(0, Number(value)) : 0;
-}
-
-function scaleMax(highest) {
-  const interval = Math.max(highest, 3) / 3;
-  const unit = Math.pow(10, Math.floor(Math.log10(interval)));
-  const step = [1, 2, 2.5, 5, 10].find(step => step >= interval / unit);
-  return Math.ceil(step * unit) * 3;
-}
-
-function axisLabel(point) {
-  const raw = String(point.label);
-  const iso = raw.match(/^\d{4}-(\d{2})-(\d{2})$/);
-  return iso ? `${Number(iso[1])}/${Number(iso[2])}` : raw;
-}
-
-// Horizontal tangents at extrema keep transitions smooth without overshooting counts.
-function linePath(points) {
-  let path = `M${points[0].x},${points[0].y}`;
-  for (let index = 1; index < points.length; index++) {
-    const previous = points[index - 1];
-    const current = points[index];
-    const control = (current.x - previous.x) * 0.42;
-    path += ` C${previous.x + control},${previous.y} ${current.x - control},${current.y} ${current.x},${current.y}`;
+function intervals(data, projectList, length) {
+  const end = Date.parse(data.asOf);
+  const start = end - length * minute;
+  const lanes = projectList.filter(p => data.project === 'all' || data.project === p.id).map(project => ({project, runs:[]}));
+  const byId = new Map(lanes.map(l => [l.project.id,l]));
+  for (const run of data.pipelines) {
+    const lane = byId.get(run.projectId);
+    if (!lane) continue;
+    const created = Date.parse(run.createdAt);
+    const finished = run.finishedAt ? Date.parse(run.finishedAt) : end;
+    if (created > end || finished < start) continue;
+    const jobs = run.jobs.filter(job => job.startedAt && job.duration > 0).map(job => ({
+      stage:job.stage, label:job.label, duration:job.duration, start:Date.parse(job.startedAt), end:Date.parse(job.startedAt) + job.duration * 1000
+    }));
+    lane.runs.push({run,created,finished,jobs});
   }
-  return path;
+  lanes.forEach(l => l.runs.sort((a,b) => a.created - b.created || a.run.id - b.run.id));
+  return {start,end,lanes};
 }
 
-export function renderChart(container, points) {
-  chartCleanup.get(container)?.();
-  const chart = document.createElement('div');
-  chart.className = 'ops-plot';
-  container.replaceChildren(chart);
-  if (!points.length) {
-    chart.innerHTML = '<div class="plot-empty">표시할 파이프라인 데이터가 없습니다.</div>';
-    return;
-  }
-  const id = `ops-plot-${++nextGraphicId}`;
-  const tooltip = document.createElement('div');
-  const canvas = document.createElement('div');
-  canvas.style.height = '100%';
-  tooltip.className = 'plot-tooltip';
-  tooltip.hidden = true;
-  chart.append(canvas, tooltip);
-  chart.tabIndex = 0;
-  chart.setAttribute('role', 'slider');
-  chart.setAttribute('aria-label', '날짜별 파이프라인. 좌우 방향키로 날짜별 성공 및 실패 건수를 확인하세요.');
-  chart.setAttribute('aria-valuemin', '1');
-  chart.setAttribute('aria-valuemax', String(points.length));
-  const yMax = scaleMax(Math.max(...points.map(p => Math.max(count(p.success), count(p.failed)))));
-  let selected = points.length - 1;
-  let width, height, left, right, top, bottom;
-  let pinned = false;
-  let mouseFocus = false;
-  const x = i => points.length === 1 ? (left + right) / 2 : left + (right - left) * i / (points.length - 1);
-  const y = n => bottom - (bottom - top) * count(n) / yMax;
-  const label = i => `${points[i].label}, 성공 ${count(points[i].success)}건, 실패 ${count(points[i].failed)}건`;
+function geometry(item, start, end, width, minHit) {
+  const px = time => Math.max(0,Math.min(width,(time-start)/(end-start)*width));
+  const x = px(item.created), finish = px(item.finished);
+  const band = Math.max(2,finish-x);
+  const hit = Math.max(minHit,band);
+  const hitX = Math.max(0,Math.min(width-hit,x-(hit-band)/2));
+  return {band,hit,hitX,offset:Math.max(0,Math.min(width-band,x)-hitX)};
+}
 
-  function inspect(index, visible = true) {
-    selected = Math.max(0, Math.min(points.length - 1, index));
-    const point = points[selected];
-    chart.setAttribute('aria-valuenow', String(selected + 1));
-    chart.setAttribute('aria-valuetext', label(selected));
-    const guide = canvas.querySelector('.plot-guide');
-    guide.setAttribute('visibility', visible ? 'visible' : 'hidden');
-    tooltip.hidden = !visible;
-    if (!visible) return;
-    const position = x(selected);
-    guide.innerHTML = `
-      <path d="M${position} ${top}V${bottom}" stroke="#c6e7df" stroke-opacity=".72" stroke-dasharray="3 4"/>
-      <circle cx="${position}" cy="${y(point.success)}" r="4.4" fill="${mint}" stroke="#172a36" stroke-width="2"/>
-      <circle cx="${position}" cy="${y(point.failed)}" r="3.6" fill="${coral}" stroke="#172a36" stroke-width="2"/>`;
-    tooltip.innerHTML = `<time>${html(point.label)}</time>
-      <div class="plot-value"><i></i>성공 <b>${count(point.success)}건</b></div>
-      <div class="plot-value"><i></i>실패 <b>${count(point.failed)}건</b></div>`;
-    const tooltipWidth = tooltip.offsetWidth;
-    const desired = position + tooltipWidth + 16 < width ? position + 12 : position - tooltipWidth - 12;
-    tooltip.style.transform = `translate(${Math.max(0, Math.min(width - tooltipWidth, desired))}px, ${top}px)`;
+// Separate actual activity as well as the larger transparent touch targets for short runs.
+function tracksFor(items, start, end, width, minHit) {
+  const trackEnds = [];
+  for (const item of items) {
+    item.box = geometry(item,start,end,width,minHit);
+    let track = trackEnds.findIndex(right => right + 2 <= item.box.hitX);
+    if (track < 0) track = trackEnds.length;
+    trackEnds[track] = item.box.hitX + item.box.hit;
+    item.track = track;
+  }
+  return Math.max(1,trackEnds.length);
+}
+
+function bar(item, start, end, spacing, active) {
+  const {run,created,finished,jobs,track,box} = item;
+  const left = Math.max(start,created), right = Math.min(end,finished);
+  const px = box.band;
+  const cuts = jobs.slice(1).filter(job => job.start > left && job.start < right);
+  const jobSlices = jobs.filter(job=>job.end>left && job.start<right).map(job=>{
+    const startPct=100*(Math.max(left,job.start)-left)/(right-left);
+    const endPct=100*(Math.min(right,job.end)-left)/(right-left);
+    const label=`#${run.id} · ${job.label} · ${elapsed(job.duration)} · ${kst(job.start)}–${kst(job.end)} KST`;
+    return `<span class="ac-stage" style="left:${startPct}%;width:${endPct-startPct}%" title="${safe(label)}"></span>`;
+  }).join('');
+  const marker = px > 14 ? `<i>${sign(run.status)}</i>` : '';
+  const time = `${kst(created)}~${kst(finished)}`;
+  const tooltip = `#${run.id} · ${run.projectName} · ${names[run.status]} · ${time} KST · ${run.title}`;
+  return `<button type="button" class="ac-run ac-${safe(run.status)}${active ? ' is-current' : ''}" data-run="${run.id}"
+    data-detail="pipeline:${run.id}" style="left:${box.hitX}px;width:${box.hit}px;height:${spacing}px;top:${track*spacing}px"
+    tabindex="${active?0:-1}" title="${safe(tooltip)}" aria-label="${safe(tooltip)} 상세 보기">
+    <span class="ac-run-band" style="width:${box.band}px;margin-left:${box.offset}px">${jobSlices}${cuts.map(job=>`<b style="left:${100*(job.start-left)/(right-left)}%"></b>`).join('')}${marker}${px > 82 ? `<span class="ac-run-id">#${run.id}</span>` : ''}</span></button>`;
+}
+
+function trendMax(points) {
+  const max = Math.max(1,...points.map(p=>p.success + p.failed));
+  const rough = max / 4;
+  const exp = Math.pow(10,Math.floor(Math.log10(rough)));
+  const step = [1,2,2.5,5,10].find(x => x * exp >= rough);
+  return Math.ceil(step * exp) * 4;
+}
+
+export function mountActivity(container, data, projects) {
+  const id = `run-history-${++sequence}`;
+  const panel = document.createElement('section');
+  panel.className = 'ac-history';
+  panel.setAttribute('aria-labelledby', `${id}-title`);
+  container.replaceChildren(panel);
+  let mode = 'timeline', zoom = 30, activeId = null, pointIndex = Math.max(0,data.series.length - 1);
+  let visible, runs = new Map(), trendGeometry, layoutWidth;
+  const signal = new AbortController();
+  panel.innerHTML = `<header class="ac-heading"><h2 id="${id}-title">파이프라인 실행 기록</h2>
+    <div class="ac-tabs" role="tablist" aria-label="실행 기록 보기">${[['timeline','타임라인'],['trend','기간 추이']].map(([key,text]) =>
+    `<button type="button" id="${id}-${key}" role="tab" data-tab="${key}" aria-controls="${id}-body">${text}</button>`).join('')}</div></header>
+    <div class="ac-body" id="${id}-body" role="tabpanel"></div>`;
+  const body = panel.querySelector('.ac-body');
+
+  function readRun(item) {
+    const slot = body.querySelector('.ac-readout');
+    if (!slot) return;
+    if (!item) { slot.textContent = '이 시간대에 실행된 파이프라인이 없습니다.'; return; }
+    const {run,created,finished} = item;
+    const seconds = run.status === 'pending' ? Math.round((finished-created)/1000) : run.duration;
+    const duration = run.status === 'pending' ? `대기 ${elapsed(seconds)}` : elapsed(seconds);
+    slot.innerHTML = `<span class="ac-chosen"><i class="ac-symbol ac-${run.status}">${sign(run.status)}</i><b>#${run.id}</b></span>
+      <span class="ac-run-title">${safe(run.title)}</span><span class="ac-read-time">${kst(created)}–${kst(finished)}<i>·</i>${duration}</span>
+      <button class="ac-detail" type="button" data-detail="pipeline:${run.id}" aria-label="파이프라인 ${run.id} 상세 보기">상세 보기 <span aria-hidden="true">›</span></button>`;
   }
 
-  function draw() {
-    const bounds = chart.getBoundingClientRect();
-    width = Math.max(140, Math.round(bounds.width) || 600);
-    height = Math.max(90, Math.round(bounds.height) || 162);
-    left = yMax < 1000 ? 25 : 38;
-    right = width - 8;
-    top = 9;
-    bottom = height - 24;
-    const ticks = Math.min(points.length, Math.max(2, Math.min(7, Math.floor((right - left) / 55) + 1)));
-    let grid = '';
-    for (let step = 0; step <= 3; step++) {
-      const value = step * yMax / 3;
-      grid += `<path d="M${left} ${y(value)}H${right}" stroke="#9bb8c7" stroke-opacity="${step ? 0.16 : 0.27}" ${step ? 'stroke-dasharray="3 5"' : ''}/>`;
-      grid += `<text class="plot-axis" x="${left - 7}" y="${y(value) + 3.5}" text-anchor="end">${value}</text>`;
+  function activate(runId) {
+    const item = runs.get(Number(runId));
+    if (!item || activeId === item.run.id) return;
+    const old = body.querySelector('.ac-run.is-current');
+    if (old) {old.classList.remove('is-current'); old.tabIndex = -1;}
+    activeId = item.run.id;
+    const button = body.querySelector(`[data-run="${activeId}"]`);
+    button.classList.add('is-current');button.tabIndex = 0;
+    readRun(item);
+  }
+
+  function drawLanes() {
+    const track = body.querySelector('.ac-lane-track');
+    if (!track) return;
+    const width = track.getBoundingClientRect().width || 490;
+    const compact = window.matchMedia('(max-width: 600px), (pointer: coarse)').matches;
+    const spacing = compact ? 25 : 22;
+    const minHit = compact ? 26 : 23;
+    const focusRun = document.activeElement?.dataset?.run;
+    const {start,end,lanes} = visible;
+    const tickCount = width < 270 ? 3 : width < 600 ? 4 : 7;
+    const axis = body.querySelector('.ac-axis-track');
+    axis.innerHTML = Array.from({length:tickCount}, (_,i) => {
+      const fraction = i/(tickCount-1);
+      return `<time style="left:${fraction*100}%" class="${i === 0 ? 'ac-first' : i === tickCount-1 ? 'ac-last' : ''}">${kst(start+(end-start)*fraction)}</time>`;
+    }).join('');
+    // All ticks align against the same clock percentages used to position every run.
+    const lines = Array.from({length:tickCount}, (_,i) => `<i class="ac-gridline${i===tickCount-1?' ac-limit':''}" style="left:${100*i/(tickCount-1)}%"></i>`).join('');
+    body.querySelectorAll('.ac-lane-track').forEach((target,i) => {
+      const lane = lanes[i];
+      const count = tracksFor(lane.runs,start,end,width,minHit);
+      target.style.setProperty('--ac-lane-height',`${Math.max(34,6+spacing*count)}px`);
+      target.innerHTML = `<div class="ac-gridlines">${lines}</div><div class="ac-intervals" style="height:${count*spacing}px">
+        ${lane.runs.map(item=>bar(item,start,end,spacing,item.run.id===activeId)).join('')}</div>`;
+    });
+    if (focusRun) body.querySelector(`[data-run="${focusRun}"]`)?.focus({preventScroll:true});
+  }
+
+  function timeline() {
+    visible = intervals(data,projects,zoom);
+    runs = new Map(visible.lanes.flatMap(l=> l.runs.map(item=>[item.run.id,item])));
+    if (!runs.has(activeId)) {
+      const ordered = [...runs.values()].sort((a,b)=>b.created-a.created);
+      activeId = ordered[0]?.run.id ?? null;
     }
-    for (let tick = 0; tick < ticks; tick++) {
-      const i = ticks === 1 ? 0 : Math.round(tick * (points.length - 1) / (ticks - 1));
-      const anchor = ticks === 1 ? 'middle' : tick === 0 ? 'start' : tick === ticks - 1 ? 'end' : 'middle';
-      grid += `<text class="plot-axis" x="${x(i)}" y="${height - 3}" text-anchor="${anchor}">${html(axisLabel(points[i]))}</text>`;
-    }
-    function series(key, color) {
-      const path = linePath(points.map((point, i) => ({x: x(i), y: y(point[key])})));
-      const last = points.length - 1;
-      const firstX = x(0), lastX = x(last), lastY = y(points[last][key]);
-      const opacity = key === 'success' ? '.19' : '.08';
-      return `<defs><linearGradient id="${id}-${key}" x1="0" x2="0" y1="0" y2="1" gradientUnits="objectBoundingBox">
-          <stop offset="0%" stop-color="${color}" stop-opacity="${opacity}"/>
-          <stop offset="100%" stop-color="${color}" stop-opacity=".012"/>
-        </linearGradient></defs>
-        <path d="${path} L${lastX},${bottom} L${firstX},${bottom} Z" fill="url(#${id}-${key})"/>
-        <path d="${path}" fill="none" stroke="${color}" stroke-width="${key === 'success' ? 2.7 : 1.8}" stroke-linecap="round" stroke-linejoin="round"/>
-        <circle cx="${lastX}" cy="${lastY}" r="${key === 'success' ? 5.5 : 4}" fill="${color}" opacity=".15"/>
-        <circle cx="${lastX}" cy="${lastY}" r="2.6" fill="${color}"/>`;
-    }
-    canvas.innerHTML = `<svg viewBox="0 0 ${width} ${height}" aria-hidden="true">${grid}
-      ${series('success', mint)}${series('failed', coral)}<g class="plot-guide"></g></svg>`;
-    inspect(selected, !tooltip.hidden);
+    const states = ['success','running','failed','pending'];
+    if ([...runs.values()].some(item => item.run.status === 'canceled')) states.push('canceled');
+    body.innerHTML = `<div class="ac-controls"><div class="ac-window" role="group" aria-label="표시할 시간 범위">
+      ${windows.map(([n,text])=>`<button type="button" data-minutes="${n}" aria-pressed="${n===zoom}">${text}</button>`).join('')}</div>
+      ${legend(states)}</div>
+      <div class="ac-timeline" role="group" aria-label="프로젝트별 실행 타임라인. 좌우 방향키로 같은 프로젝트의 실행을, 위아래 방향키로 프로젝트를 선택한 뒤 Enter로 상세 정보를 엽니다.">
+      <div class="ac-axis"><span>프로젝트 <small>KST</small></span><div class="ac-axis-track"></div></div>
+      ${visible.lanes.map(({project})=>`<div class="ac-lane"><div class="ac-lane-name" title="${safe(project.name)}">${safe(project.name)}</div><div class="ac-lane-track"></div></div>`).join('')}</div>
+      <div class="ac-readout"></div>`;
+    drawLanes();
+    readRun(runs.get(activeId));
   }
 
-  function inspectPointer(event) {
-    const relative = event.clientX - chart.getBoundingClientRect().left;
-    inspect(Math.round((relative - left) / (right - left) * (points.length - 1)));
+  function inspectPoint(index) {
+    pointIndex = Math.max(0,Math.min(data.series.length-1,index));
+    const p = data.series[pointIndex], geometry=trendGeometry;
+    if (!p || !geometry) return;
+    const read = body.querySelector('.ac-series-read');
+    const name = data.period === 1 ? `${p.date} ${p.label} KST` : p.date;
+    read.innerHTML = `<b>${safe(name)}</b><span>성공 <strong>${p.success}건</strong></span><span>실패 <strong>${p.failed}건</strong></span>`;
+    const box = body.querySelector('.ac-trend-plot');
+    box.setAttribute('aria-valuenow',String(pointIndex+1));
+    box.setAttribute('aria-valuetext',`${name}, 성공 ${p.success}건, 실패 ${p.failed}건`);
+    const cursor = box.querySelector('.ac-cursor');
+    cursor.setAttribute('x',String(geometry.left+pointIndex*geometry.step+1));
   }
-  chart.addEventListener('pointerdown', event => {
-    mouseFocus = true;
-    pinned = event.pointerType !== 'mouse';
-    inspectPointer(event);
-  });
-  chart.addEventListener('pointermove', event => { if (!pinned || event.buttons) inspectPointer(event); });
-  chart.addEventListener('pointerleave', () => {
-    if (!pinned && (document.activeElement !== chart || mouseFocus)) inspect(selected, false);
-  });
-  chart.addEventListener('focus', () => inspect(selected));
-  chart.addEventListener('blur', () => { pinned = false; mouseFocus = false; inspect(selected, false); });
-  chart.addEventListener('keydown', event => {
-    mouseFocus = false;
-    if (event.key === 'Escape') { pinned = false; inspect(selected, false); return; }
-    const choices = {ArrowLeft: selected - 1, ArrowRight: selected + 1, Home: 0, End: points.length - 1};
-    if (!(event.key in choices)) return;
-    event.preventDefault();
-    inspect(choices[event.key]);
-  });
-  draw();
-  const observer = new ResizeObserver(entries => {
-    if (!chart.isConnected) { observer.disconnect(); return; }
-    const box = entries[0].contentRect;
-    if (Math.round(box.width) !== width || Math.round(box.height) !== height) draw();
-  });
-  observer.observe(chart);
-  const dispose = () => observer.disconnect();
-  chartCleanup.set(container, dispose);
-  return dispose;
-}
 
-export function runnerIllustration() {
-  const id = `ops-rack-${++nextGraphicId}`;
-  // A single isometric projection keeps the enclosure vents, stacked chassis and board traces aligned.
-  const project = ([u, v, z = 0]) => `${(147 + 0.99 * (u - v)).toFixed(2)},${(90 + 0.36 * (u + v) - z).toFixed(2)}`;
-  const points = vertices => vertices.map(project).join(' ');
-  const polygon = (vertices, fill, extras = '') => `<polygon points="${points(vertices)}" fill="${fill}" ${extras}/>`;
-  const line = (vertices, stroke, thickness, extras = '') => `<polyline points="${points(vertices)}" stroke="${stroke}" stroke-width="${thickness}" fill="none" stroke-linejoin="round" stroke-linecap="round" ${extras}/>`;
-  function rack(u, v, h, accent) {
-    const w = 38, d = 25;
-    const outer = (x, y, z) => [u + x, v + y, z];
-    const shape = (...vertices) => vertices.map(vertex => outer(...vertex));
-    const part = (vertices, fill, extras) => polygon(shape(...vertices), fill, extras);
-    const trace = (vertices, stroke, weight, extras) => line(shape(...vertices), stroke, weight, extras);
-    let svg = part([[-3,-3,0],[w+3,-3,0],[w+3,d+3,0],[-3,d+3,0]], '#afc7cc', 'opacity=".7"');
-    svg += part([[0,d,1],[w,d,1],[w,d,h],[0,d,h]], `url(#${id}-front)`);
-    svg += part([[w,0,1],[w,d,1],[w,d,h],[w,0,h]], `url(#${id}-side)`);
-    svg += part([[0,0,h],[w,0,h],[w,d,h],[0,d,h]], `url(#${id}-top)`, 'stroke="#587982" stroke-width=".5"');
-    svg += part([[3,3,h+.1],[w-3,3,h+.1],[w-3,d-3,h+.1],[3,d-3,h+.1]], '#7998a2');
-    for (let k = 7; k < 29; k += 3.4) {
-      svg += trace([[k,7,h+.1],[k,d-6,h+.1]], '#3c5964', 1.2);
+  function drawTrend() {
+    const box = body.querySelector('.ac-trend-plot');
+    if (!box || !data.series.length) return;
+    const width = Math.max(160,box.clientWidth || 650),height = 202;
+    const left = 28, right = width-3, top=10,bottom=height-23;
+    const points=data.series, n=points.length, ymax=trendMax(points), step=(right-left)/n;
+    trendGeometry={left,step};
+    const y=value=>bottom-value/ymax*(bottom-top);
+    let grid='';
+    for(let i=0;i<=4;i++) {
+      const value=ymax*i/4;
+      grid+=`<line x1="${left}" x2="${right}" y1="${y(value)}" y2="${y(value)}" stroke="#dce2e3" ${i?'stroke-dasharray="2 4"':''}/>
+        <text class="ac-svg-axis" x="${left-6}" y="${y(value)+3}" text-anchor="end">${value}</text>`;
     }
-    for (let z = 6; z < h - 5; z += 7.7) {
-      svg += part([[3,d,z],[w-3,d,z],[w-3,d,z+4.4],[3,d,z+4.4]], '#132c39');
-      svg += trace([[5,d,z+2.1],[19,d,z+2.1]], '#57767c', .7);
-      svg += trace([[w-9,d,z+2.1],[w-7,d,z+2.1]], accent, 1.45);
-      svg += trace([[w,d-3,z],[w,3,z]], '#67828a', .55, 'opacity=".65"');
+    const maxTicks=Math.max(2,Math.min(8,Math.floor((right-left)/58)));
+    const ticks=new Set(Array.from({length:Math.min(n,maxTicks)},(_,i)=>Math.round(i*(n-1)/Math.max(1,Math.min(n,maxTicks)-1))));
+    const bw=Math.max(2,Math.min(31,step*.58));
+    const columns=points.map((p,i)=>{
+      const x=left+(i+.5)*step, split=y(p.success), sum=y(p.success+p.failed);
+      return `<rect x="${x-bw/2}" y="${split}" width="${bw}" height="${bottom-split}" fill="#297667"/>
+        <rect x="${x-bw/2}" y="${sum}" width="${bw}" height="${split-sum}" fill="url(#${id}-fail-hatch)"/>
+        ${ticks.has(i)?`<text class="ac-svg-axis" x="${i===0?left:i===n-1?right:x}" y="${height-3}" text-anchor="${i===0?'start':i===n-1?'end':'middle'}">${safe(p.label)}</text>`:''}`;
+    }).join('');
+    box.innerHTML=`<svg aria-hidden="true" viewBox="0 0 ${width} ${height}">
+    <defs><pattern id="${id}-fail-hatch" width="5" height="5" patternUnits="userSpaceOnUse"><rect width="5" height="5" fill="#b74735"/><path d="m-1 1 2-2m-1 6 6-6m-1 6 2-2" stroke="#fff" stroke-opacity=".6" stroke-width="1"/></pattern></defs>
+    <rect class="ac-cursor" y="${top}" height="${bottom-top}" width="${Math.max(1,step-2)}" fill="#e9eff2"/>
+    ${grid}${columns}</svg>`;
+    inspectPoint(pointIndex);
+  }
+
+  function trend() {
+    body.innerHTML=`<div class="ac-controls"><span class="ac-unit">${data.period===1?'시간별':'일별'} 실행 건수</span>${legend(['success','failed'])}</div>
+      ${data.series.length?`<div class="ac-trend-plot" role="slider" aria-label="기간 추이. 좌우 방향키로 구간별 건수를 확인하세요." aria-valuemin="1" aria-valuemax="${data.series.length}" tabindex="0"></div><div class="ac-series-read"></div>`:'<div class="ac-readout">이 기간에 표시할 기록이 없습니다.</div>'}`;
+    drawTrend();
+  }
+
+  function render() {
+    for (const tab of panel.querySelectorAll('[data-tab]')) {
+      const chosen=tab.dataset.tab===mode;
+      tab.setAttribute('aria-selected',String(chosen));tab.tabIndex=chosen?0:-1;
     }
-    svg += trace([[0,d,h],[w,d,h],[w,0,h]], '#b5e2d9', 1);
-    svg += trace([[w,d,1],[w,d,h]], '#6f939c', .8);
-    svg += trace([[1,d,h-3],[w-1,d,h-3]], accent, 1.15);
-    return svg;
+    body.setAttribute('aria-labelledby',`${id}-${mode}`);
+    if (mode==='timeline') timeline(); else trend();
+    layoutWidth=panel.getBoundingClientRect().width;
   }
-  let board = '';
-  for(let i = -160; i <= 160; i += 12) {
-    board += line([[i,-170],[i,150]], '#779398', .45, 'opacity=".23"');
-    board += line([[-150,i],[150,i]], '#779398', .45, 'opacity=".23"');
+
+  function moveRun(button,key) {
+    const {lanes} = visible;
+    const here = runs.get(Number(button.dataset.run));
+    const li=lanes.findIndex(l=>l.project.id===here.run.projectId);
+    const items = lanes[li].runs;
+    const idx=items.indexOf(here);
+    if (key==='Home') return items[0];
+    if (key==='End') return items.at(-1);
+    if (key==='ArrowLeft' || key==='ArrowRight') return items[Math.min(items.length-1,Math.max(0,idx+(key==='ArrowRight'?1:-1)))];
+    if (key==='ArrowDown' || key==='ArrowUp') {
+      for (let i=li+(key==='ArrowDown'?1:-1);i>=0 && i<lanes.length;i+=key==='ArrowDown'?1:-1) {
+        if (lanes[i].runs.length) return lanes[i].runs.reduce((closest,p)=> Math.abs(p.created-here.created)<Math.abs(closest.created-here.created)?p:closest);
+      }
+    }
   }
-  const tracks = [
-    [[-69,60],[-69,35],[-50,35]], [[13,76],[13,56],[32,56],[32,29]], [[78,44],[78,28],[56,28],[56,19]],
-    [[30,-74],[30,-54],[12,-54],[12,-35]], [[-8,70],[-8,56],[-17,56],[-17,35]]
-  ];
-  let traces = '';
-  tracks.forEach((track, index) => {
-    const color = index === 3 ? '#d99560' : '#6fb3a6';
-    const [cx,cy] = project(track[0]).split(',');
-    traces += line(track, color, 1.1) + `<ellipse cx="${cx}" cy="${cy}" rx="2.5" ry="1.25" fill="#f0f6f5" stroke="${color}" stroke-width=".9"/>`;
+  const on = (name,fn)=>panel.addEventListener(name,fn,{signal:signal.signal});
+  on('click',event=>{
+    const tab=event.target.closest('[data-tab]');
+    const windowButton=event.target.closest('[data-minutes]');
+    if (tab && tab.dataset.tab!==mode) {mode=tab.dataset.tab;render();return;}
+    if (windowButton && Number(windowButton.dataset.minutes)!==zoom) {
+      zoom=Number(windowButton.dataset.minutes);render();body.querySelector(`[data-minutes="${zoom}"]`).focus();
+    }
   });
-  return `<svg class="ops-rack-illustration" viewBox="0 0 300 132" preserveAspectRatio="xMidYMid meet" role="img" aria-label="네트워크로 연결된 세 개의 러너 서버">
-    <defs>
-      <linearGradient id="${id}-front" x1="0" x2="1" y1="0" y2=".7"><stop stop-color="#526e77"/><stop offset=".45" stop-color="#355460"/><stop offset="1" stop-color="#243f4e"/></linearGradient>
-      <linearGradient id="${id}-side" x1="1" x2="0" y1="0" y2="1"><stop stop-color="#45636d"/><stop offset="1" stop-color="#203b49"/></linearGradient>
-      <linearGradient id="${id}-top" x1="0" x2="1" y1="0" y2="1"><stop stop-color="#c3d8db"/><stop offset=".62" stop-color="#a4bdc4"/><stop offset="1" stop-color="#81a1ac"/></linearGradient>
-      <radialGradient id="${id}-fade"><stop offset="10%" stop-color="white"/><stop offset="100%" stop-color="black"/></radialGradient>
-      <mask id="${id}-mask"><rect width="300" height="132" fill="url(#${id}-fade)"/></mask>
-      <filter id="${id}-shadow" x="-35%" y="-85%" width="170%" height="270%"><feGaussianBlur stdDeviation="5"/></filter>
-    </defs>
-    <g mask="url(#${id}-mask)">${board}</g>
-    <ellipse cx="145" cy="94" rx="66" ry="16" fill="#627e85" opacity=".23" filter="url(#${id}-shadow)"/>
-    ${traces}${rack(-23,-44,51,'#84efc8')}${rack(-48,1,38,'#ffac76')}${rack(8,-1,44,'#84efc8')}
-  </svg>`;
+  on('focusin',event=>{const b=event.target.closest('[data-run]');if (b) activate(b.dataset.run);});
+  on('pointerover',event=>{
+    const b=event.target.closest('[data-run]');
+    if (b && !body.querySelector('.ac-run:focus')) activate(b.dataset.run);
+  });
+  const inspectTrendPointer = event=>{
+    const plot=event.target.closest('.ac-trend-plot');
+    if (plot && trendGeometry) inspectPoint(Math.floor((event.clientX-plot.getBoundingClientRect().left-trendGeometry.left)/trendGeometry.step));
+  };
+  on('pointermove',inspectTrendPointer);
+  on('pointerdown',inspectTrendPointer);
+  on('keydown',event=>{
+    const btn=event.target;
+    if(btn.matches('[data-tab]') && ['ArrowLeft','ArrowRight','Home','End'].includes(event.key)) {
+      event.preventDefault();mode=event.key==='Home'?'timeline':event.key==='End'?'trend':mode==='timeline'?'trend':'timeline';
+      render();panel.querySelector(`[data-tab="${mode}"]`).focus();return;
+    }
+    if(btn.matches('[data-run]') && ['ArrowLeft','ArrowRight','ArrowUp','ArrowDown','Home','End'].includes(event.key)) {
+      event.preventDefault();
+      const next=moveRun(btn,event.key);
+      if(next) body.querySelector(`[data-run="${next.run.id}"]`).focus({preventScroll:true});
+    }
+    if(btn.matches('.ac-trend-plot')) {
+      const indices={ArrowLeft:pointIndex-1,ArrowRight:pointIndex+1,Home:0,End:data.series.length-1};
+      if(event.key in indices) {event.preventDefault();inspectPoint(indices[event.key]);}
+    }
+  });
+  render();
+  const observer=new ResizeObserver(entries=>{
+    const newWidth=panel.getBoundingClientRect().width;
+    if(!panel.isConnected || Math.abs(newWidth-layoutWidth)<1) return;
+    layoutWidth=newWidth;
+    if(mode==='timeline')drawLanes();else drawTrend();
+  });
+  observer.observe(panel);
+  return ()=>{signal.abort();observer.disconnect();};
 }

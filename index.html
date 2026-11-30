@@ -3,30 +3,26 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width,initial-scale=1">
-  <meta name="theme-color" content="#f5f7f8">
-  <meta name="description" content="Relay에서 GitLab CI/CD 파이프라인, 러너, 머지 리퀘스트와 인시던트를 살펴보세요. 한국어 데모 워크스페이스입니다.">
-  <title>운영 개요 · Relay</title>
-  <link rel="icon" href="./assets/relay.svg" type="image/svg+xml">
+  <meta name="theme-color" content="#203c5a">
+  <meta name="description" content="GitLab 운영 일지. 실패한 실행을 확인하고, 작업 시간을 비교하고, 교대 메모를 남기는 한국어 CI/CD 데모입니다.">
+  <title>교대 현황 · Relay</title>
+  <link rel="icon" href="./assets/relay.svg?rev=2" type="image/svg+xml">
   <link rel="preload" href="./assets/pretendard-variable.woff2" as="font" type="font/woff2" crossorigin>
-  <link rel="stylesheet" href="./style.css">
-  <link rel="stylesheet" href="./chart.css">
-  <link rel="stylesheet" href="./views.css">
-  <link rel="stylesheet" href="./health.css">
-  <script type="module" src="./app.js"></script>
+  <link rel="stylesheet" href="./style.css?rev=2">
+  <link rel="stylesheet" href="./chart.css?rev=2">
+  <link rel="stylesheet" href="./views.css?rev=2">
+  <link rel="stylesheet" href="./health.css?rev=2">
+  <link rel="stylesheet" href="./handoff.css?rev=2">
+  <script type="module" src="./app.js?rev=2"></script>
 </head>
 <body>
   <a class="skip" href="#main">본문으로 건너뛰기</a>
-  <div class="shell">
-    <aside id="rail" class="rail" aria-label="워크스페이스 탐색"></aside>
-    <div class="stage">
-      <header id="bar" class="bar"></header>
-      <main id="main" tabindex="-1"></main>
-      <footer class="foot"><span>Relay <span class="dot-divider">/</span> GitLab Operations</span><span>표준 시간대 <b>Asia/Seoul</b></span></footer>
-    </div>
-  </div>
-  <button id="mobile-shade" class="mobile-shade" aria-label="메뉴 닫기" hidden></button>
+  <header class="mast"><div class="mast-inner" id="bar"></div></header>
+  <div class="navstrip"><nav class="site-nav" id="rail" aria-label="주 메뉴"></nav></div>
+  <main id="main" tabindex="-1"></main>
+  <footer class="foot"><span>Relay <span>/</span> majitap</span><button data-action="source">예시 데이터 안내</button><a href="https://github.com/majitap/dash2">GitHub 저장소</a></footer>
   <dialog id="overlay"></dialog>
   <div id="notice" class="toast" aria-live="polite"></div>
-  <noscript>이 대시보드의 필터와 차트를 사용하려면 JavaScript를 켜 주세요.</noscript>
+  <noscript>실행 기록과 필터를 보려면 브라우저의 JavaScript를 켜 주세요.</noscript>
 </body>
 </html>

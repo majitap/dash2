@@ -1,38 +1,41 @@
 import {getData, projects} from './data.js';
-import {renderChart, runnerIllustration} from './chart.js';
-import {renderList, detailContent, recentPipelines, csvRows} from './views.js';
+import {mountActivity} from './chart.js?rev=2';
+import {renderList, detailContent, recentPipelines, csvRows, pipelineComparison} from './views.js?rev=2';
 import {icon} from './icons.js';
-import {projectHealth} from './health.js';
+import {projectHealth} from './health.js?rev=2';
+import {triagePanel, handoffDetail, handoffEntries, handoffNotes, initHandoff} from './handoff.js?rev=2';
 const screens = {
-  overview: {name:'운영 개요', icon:'overview', group:'워크스페이스'},
-  pipelines: {name:'파이프라인', icon:'pipeline', group:'워크스페이스'},
-  runners: {name:'러너 클러스터', icon:'runner', group:'워크스페이스'},
-  merges: {name:'머지 리퀘스트', icon:'merge', group:'협업 및 대응'},
-  incidents: {name:'인시던트', icon:'incident', group:'협업 및 대응'},
+  overview: {name:'교대 현황', icon:'overview'},
+  pipelines: {name:'파이프라인', icon:'pipeline'},
+  runners: {name:'러너', icon:'runner'},
+  merges: {name:'병합 요청', icon:'merge'},
+  incidents: {name:'인시던트', icon:'incident'},
 };
-const state={view:'overview',period:7,project:'all',status:'all',query:'',page:1};
+const state={view:'overview',period:7,project:'all',status:'all',query:'',page:1,sort:'recent',compareIds:[]};
 const main=document.querySelector('#main');
 const rail=document.querySelector('#rail');
 const overlay=document.querySelector('#overlay');
 let data;
 let searchItems=[];
 let chartDispose=()=>{};
-let mobileOrigin;
+let noticeTimer;
 let lastDialogTrigger;
-const dateFormat=new Intl.DateTimeFormat('ko-KR',{month:'long',day:'numeric',timeZone:'Asia/Seoul'});
 const number=v=>Number(v).toLocaleString('ko-KR');
 const safe=v=>String(v).replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
 const labelPeriod=()=>state.period===1?'오늘':`최근 ${state.period}일`;
 const kindList={pipeline:'pipelines',runner:'runners',merge:'mergeRequests',incident:'incidents'};
-const kindName={pipeline:'파이프라인',runner:'러너',merge:'머지 리퀘스트',incident:'인시던트'};
+const kindName={pipeline:'파이프라인',runner:'러너',merge:'병합 요청',incident:'인시던트'};
 
 function syncRoute() {
   const [raw,params]=location.hash.slice(1).split('?');
   const q=new URLSearchParams(params);
+  const lastScope=state.project+'|'+state.period;
   state.view=Object.hasOwn(screens,raw)?raw:'overview';
   state.period=[1,7,14,30].includes(Number(q.get('days')))?Number(q.get('days')):7;
   state.project=projects.some(p=>p.id===q.get('project'))?q.get('project'):'all';
   state.status=q.get('status')||'all';
+  if(lastScope!==state.project+'|'+state.period)state.compareIds=[];
+  state.sort=q.get('sort')==='slowest'?'slowest':'recent';
   state.query='';
   state.page=1;
 }
@@ -42,63 +45,109 @@ function go(view,opts={}) {
   if(days!==7)p.set('days',days);
   if(project!=='all')p.set('project',project);
   if(opts.status && opts.status!=='all')p.set('status',opts.status);
+  if(view==='pipelines'&&opts.sort==='slowest')p.set('sort','slowest');
   const next=`#${view}${p.size?'?'+p:''}`;
   if(overlay.open)overlay.close();
-  closeMenu();
   if(location.hash===next){syncRoute();render();return;}
   location.hash=next;
 }
-function sidebar() {
-  const nav=group=>Object.entries(screens).filter(([,s])=>s.group===group).map(([key,s])=>
-    `<button data-nav="${key}" class="navitem ${state.view===key?'selected':''}" ${state.view===key?'aria-current="page"':''}>${icon(s.icon)}<span>${s.name}</span>${key==='incidents'&&data.metrics.openIncidents?`<small>${data.metrics.openIncidents}</small>`:''}</button>`).join('');
-  rail.innerHTML=`<div class="rail-brand"><button data-nav="overview" aria-label="Relay 운영 개요" class="brand"><img src="./assets/relay.svg" width="37" height="37" alt=""><span>Relay<i>.</i></span></button><button class="rail-close iconbtn" data-action="close-menu" aria-label="메뉴 닫기">${icon('close')}</button></div>
-    <button class="workspace" data-action="source"><span class="org-icon">${icon('gitlab',23)}</span><span><b>GitLab Ops</b><small>Self-Managed</small></span>${icon('info',14)}</button>
-    <nav>${['워크스페이스','협업 및 대응'].map(g=>`<div class="navgroup"><h2>${g}</h2>${nav(g)}</div>`).join('')}</nav>
-    <div class="rail-bottom"><button data-action="source" class="source-link">${icon('info',17)}데이터 안내</button><div class="user-info"><span class="avatar">M</span><span><b>majitap</b><small>개인 워크스페이스</small></span></div></div>`;
+function sidebar(){
+  rail.innerHTML=Object.entries(screens).map(([key,s])=>`<button data-nav="${key}" class="navitem ${key===state.view?'selected':''}" ${key===state.view?'aria-current="page"':''}>${s.name}</button>`).join('');
 }
-function topbar() {
-  document.querySelector('#bar').innerHTML=`<div class="breadcrumb"><button class="iconbtn opener" data-action="menu" aria-label="탐색 메뉴 열기" aria-controls="rail">${icon('menu')}</button>${icon('panel',17)}<span>워크스페이스</span><i>/</i><b>${screens[state.view].name}</b></div>
-    <div class="bar-tools"><button data-action="search" class="search-button" aria-label="워크스페이스 검색">${icon('search',16)}<span>워크스페이스 검색</span><kbd>Ctrl K</kbd></button><span class="bar-divider"></span><button class="alert-btn iconbtn" data-action="alerts" aria-label="열린 인시던트 ${data.metrics.openIncidents}건 보기">${icon('bell',20)}${data.metrics.openIncidents?'<i></i>':''}</button><button data-action="source" class="avatar top-avatar" aria-label="majitap 워크스페이스 정보">M</button></div>`;
+function topbar(){
+  document.querySelector('#bar').innerHTML=`<div class="mast-left"><button class="brand" data-nav="overview" aria-label="Relay 교대 현황"><img src="./assets/relay.svg" width="35" height="35" alt=""><b>Relay</b></button><span class="mast-rule"></span><span class="workspace-name">majitap <i>/</i> <strong>GitLab 운영실</strong></span></div><div class="mast-tools"><button class="global-search" data-action="search" aria-label="워크스페이스 검색">${icon('search',17)}<span>검색</span><kbd>${/Mac|iPhone|iPad/.test(navigator.platform)?'⌘ K':'Ctrl K'}</kbd></button><button class="mast-source" data-action="source" aria-label="예시 데이터 안내">${icon('info',15)}<span>예시 데이터</span></button></div>`;
 }
 function filters(){
-  const p=projects.find(p=>p.id===state.project);
-  return `<div class="filters"><label class="pick">${icon('folder',16)}<span>${p?p.name:'전체 프로젝트'}</span>${icon('chev',14)}<select id="project" aria-label="프로젝트 선택"><option value="all">전체 프로젝트</option>${projects.map(p=>`<option value="${p.id}" ${state.project===p.id?'selected':''}>${p.name}</option>`).join('')}</select></label>
-  <label class="pick">${icon('calendar',15)}<span>${labelPeriod()}</span>${icon('chev',14)}<select id="period" aria-label="조회 기간">${[1,7,14,30].map(d=>`<option value="${d}" ${state.period===d?'selected':''}>${d===1?'오늘':`최근 ${d}일`}</option>`).join('')}</select></label></div>`;
+  return `<div class="filters"><label class="field-pick"><span class="sr-only">프로젝트</span>${icon('folder',16)}<select id="project" aria-label="프로젝트"><option value="all">전체 프로젝트</option>${projects.map(p=>`<option value="${p.id}" ${state.project===p.id?'selected':''}>${p.name}</option>`).join('')}</select>${icon('chev',14)}</label><label class="field-pick"><span class="sr-only">조회 기간</span>${icon('calendar',16)}<select id="period" aria-label="조회 기간">${[1,7,14,30].map(d=>`<option value="${d}" ${state.period===d?'selected':''}>${d===1?'오늘':`최근 ${d}일`}</option>`).join('')}</select>${icon('chev',14)}</label></div>`;
 }
-function intro() {
-  const day=new Date(data.asOf);
-  const date=new Intl.DateTimeFormat('ko-KR',{year:'numeric',month:'long',day:'numeric',weekday:'long',timeZone:'Asia/Seoul'}).format(day);
-  return `<section class="intro"><div><div class="titleline"><h1>${screens[state.view].name}</h1><button class="demo" data-action="source"><i></i>데모</button></div><p>${date}<span class="meta-dot">·</span>18:30 KST 기준</p></div>${filters()}</section>`;
+function intro(){
+  const date=new Intl.DateTimeFormat('ko-KR',{month:'long',day:'numeric',weekday:'long',timeZone:'Asia/Seoul'}).format(new Date(data.asOf));
+  return `<section class="intro"><div class="intro-left"><h1>${screens[state.view].name}</h1><p>${date} <span>18:30 KST</span> 기준<small class="mobile-demo">예시 데이터</small></p></div><div class="intro-tools">${filters()}${state.view==='overview'?`<button data-action="report" class="primary-action">${docIcon()}인계서 작성</button>`:''}</div></section>`;
 }
-function spark(values,color){
-  const hi=Math.max(...values),lo=Math.min(...values);
-  const points=values.map((v,i)=>`${2+69*i/Math.max(1,values.length-1)},${25-20*(v-lo)/(hi-lo||1)}`).join(' ');
-  return `<svg class="spark" viewBox="0 0 74 30" aria-hidden="true"><polyline points="${points}" fill="none" stroke="${color}" stroke-width="2.1" stroke-linejoin="round" stroke-linecap="round"/></svg>`;
+function docIcon(){
+  return '<svg class="icon" aria-hidden="true" width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linejoin="round"><path d="M5 3h10l4 4v14H5zM15 3v5h4M8 12h8m-8 4h6"/></svg>';
 }
-function metrics(){
-  const m=data.metrics,prev=data.previousMetrics;
+function summary(){
+  const m=data.metrics,prior=data.previousMetrics;
+  const duration=s=>`${Math.floor(s/60)}<em>분</em> ${s%60}<em>초</em>`;
   const specs=[
-    {k:'total',title:'전체 파이프라인',icon:'pipeline',tint:'blue',color:'#7094bc',value:number(m.total),unit:'건',route:'pipelines'},
-    {k:'successRate',title:'파이프라인 성공률',icon:'success',tint:'mint',color:'#258d74',value:m.successRate.toFixed(1),unit:'%',route:'pipelines',status:'success'},
-    {k:'avgDuration',title:'평균 소요 시간',icon:'clock',tint:'violet',color:'#8a80b7',value:`${Math.floor(m.avgDuration/60)}<em>분</em> ${m.avgDuration%60}`,unit:'초',route:'pipelines'},
-    {k:'deployments',title:'성공한 배포',icon:'deploy',tint:'peach',color:'#d87c4d',value:number(m.deployments),unit:'회',route:'pipelines',status:'deployed'}
+    ['total','전체 실행',`${number(m.total)}<em>건</em>`,'건','all'],
+    ['successRate','실행 성공률',m.successRate.toFixed(1)+'<em>%</em>','%p','success'],
+    ['avgDuration','평균 소요 시간',duration(m.avgDuration),'초','all'],
+    ['deployments','성공한 배포',`${number(m.deployments)}<em>회</em>`,'회','deployed']
   ];
-  return `<div class="kpis">${specs.map(s=>{
-    const diff=+(m[s.k]-prev[s.k]).toFixed(1);
-    const unit=({successRate:'%p',avgDuration:'초',total:'건',deployments:'회'})[s.k];
-    const improved=(s.k==='successRate'&&diff>0)||(s.k==='avgDuration'&&diff<0);
-    return `<button class="kpi" data-nav="${s.route}" data-to-status="${s.status||'all'}"><span class="kpi-label"><span class="kicon ${s.tint}">${icon(s.icon,16)}</span>${s.title}</span><span class="kpi-middle"><strong>${s.value}<em>${s.unit}</em></strong>${spark(data.series.map(v=>v[s.k]),s.color)}</span><span class="kpi-foot"><b class="${improved?'better':''}">${diff?icon(diff>0?'up':'down',12):''}${number(Math.abs(diff))}${unit}</b><span>이전 ${state.period}일 대비</span></span></button>`;
-  }).join('')}</div>`;
+  return `<section class="period-summary" aria-label="${labelPeriod()} 운영 지표">${specs.map(([key,title,value,unit,status])=>{
+    const change=Number((m[key]-prior[key]).toFixed(1));
+    return `<button data-nav="pipelines" data-to-status="${status}"><span class="sum-name">${title}</span><b>${value}</b><small>이전 ${state.period}일 대비 <strong>${change>0?'+':change<0?'−':''}${Math.abs(change)}${unit}</strong></small></button>`;
+  }).join('')}</section>`;
+}
+function runnerLedger(){
+  const rs=data.runners;
+  const online=rs.filter(r=>r.status==='online');
+  const sum=(key)=>online.reduce((total,r)=>total+r[key],0);
+  return `<section class="runner-ledger"><header><h2>러너 배정 현황</h2><button class="text-action" data-nav="runners">전체 보기</button></header><p class="runner-summary">사용 가능 <b>${sum('capacity')-sum('active')}</b> / ${sum('capacity')} 슬롯</p><ul>${rs.map(r=>`<li><button data-detail="runner:${r.id}"><span class="runner-name">${r.name}<small>${r.pool}</small></span><span class="runner-state"><span class="slot-strip ${r.status==='paused'?'paused':''}" aria-hidden="true">${Array.from({length:r.capacity},(_,n)=>`<i class="${n<r.active?'busy':''}"></i>`).join('')}</span><span>${r.status==='paused'?'일시 정지':`${r.active} / ${r.capacity} 사용`}</span></span></button></li>`).join('')}</ul></section>`;
 }
 function overview(){
-  const {runners:rs,series}=data;
-  const online=rs.filter(r=>r.status==='online'),active=online.reduce((a,r)=>a+r.active,0),cap=online.reduce((a,r)=>a+r.capacity,0);
-  const first=series[0],last=series.at(-1);
-  const chartDate=d=>dateFormat.format(new Date(d.date+'T12:00:00+09:00'));
-  return `${metrics()}<div class="visual-row"><section class="chartcard"><div class="chart-head"><div><span class="chart-eyebrow">${icon('activity',14)} CI/CD ANALYTICS</span><h2>파이프라인 추이</h2></div><span class="chart-range">${state.period===1?chartDate(first):`${chartDate(first)} – ${chartDate(last)}`}</span></div><div class="chart-meta"><div class="legend"><span><i></i>성공</span><span><i></i>실패</span></div><span>${state.period===1?'시간별':'일별'} 실행 건수</span></div><div id="pipeline-chart"></div></section>
-    <section class="cluster-card"><div class="cluster-head"><span class="card-title">${icon('runner',19)}<h2>러너 클러스터</h2></span><button class="square-arrow" data-nav="runners" aria-label="러너 클러스터 전체 보기">${icon('arrow',16)}</button></div>
-    <div class="rack-art">${runnerIllustration()}</div><div class="cluster-facts"><div><span class="small-caption"><i class="green-dot"></i>온라인 러너</span><strong>${online.length}<em> / ${rs.length}대</em></strong></div><div><span class="small-caption">사용 중인 슬롯</span><strong>${active}<em> / ${cap}개</em></strong></div></div>
-    <div class="capacity" aria-label="온라인 슬롯 사용률 ${Math.round(100*active/(cap||1))}%"><div class="capacity-track"><i style="width:${100*active/(cap||1)}%"></i></div><span>${Math.round(100*active/(cap||1))}% 사용</span></div></section></div>${recentPipelines(data)}${projectHealth(data,projects)}`;
+  return `<div class="desk-grid"><section id="activity" class="activity-host" aria-label="파이프라인 실행 기록"></section>${triagePanel(data)}</div>${summary()}<div class="ledger-grid">${recentPipelines(data)}${runnerLedger()}</div>${projectHealth(data,projects)}`;
+}
+const compactDesk=window.matchMedia('(max-width: 900px)');
+function orderDesk(){
+  const desk=main.querySelector('.desk-grid');
+  if(!desk)return;
+  const first=desk.querySelector(compactDesk.matches?'[data-triage-panel]':'#activity');
+  if(first && desk.firstElementChild!==first)desk.prepend(first);
+}
+compactDesk.addEventListener('change',orderDesk);
+function notify(message){
+  clearTimeout(noticeTimer);
+  const el=document.getElementById('notice');el.textContent=message;
+  noticeTimer=setTimeout(()=>{el.textContent='';},3200);
+}
+function prepareReport(){
+  const m=data.metrics;
+  const entries=handoffEntries(data);
+  const project=projects.find(p=>p.id===state.project)?.name||'전체 프로젝트';
+  const rows=entries.filter(i=>i.kind==='incident');
+  const failed=entries.filter(i=>i.kind==='pipeline');
+  const fmt=i=>`${i.checked?'[확인함]':'[미확인]'} ${i.projectName} ${i.kind==='incident'?'INC-':'#'}${i.id}  ${i.title}`;
+  const notes=handoffNotes(data);
+  return [
+    `GitLab 교대 인계서 | ${project}`,
+    `2026-11-30 18:30 KST 기준 (예시 데이터)`,
+    `조회 기간: ${data.series[0].date} ~ ${data.series.at(-1).date}`,
+    '',
+    `실행 ${number(m.total)}건 / 성공률 ${m.successRate}% / 평균 ${Math.floor(m.avgDuration/60)}분 ${m.avgDuration%60}초 / 배포 ${m.deployments}회`,
+    `실행 중 ${m.running}건 / 대기 ${m.pending}건`,
+    '',`미해결 인시던트 (${rows.length}건)`,...(rows.length?rows.map(fmt):['해당 없음']),
+    '',`실패한 파이프라인 (전체 ${failed.length}건, 최근 ${Math.min(5,failed.length)}건)`,...(failed.length?failed.slice(0,5).map(fmt):['해당 없음']),
+    '',`인계 메모 (${notes.length}건)`,...(notes.length?notes.map(i=>`${fmt(i)}\n  ${i.note}`):['저장된 메모 없음'])
+  ].join('\n');
+}
+function report(){
+  openDialog('report-modal','교대 인계서',`<div class="report-body"><label for="report-text">인계 내용</label><p>선택한 프로젝트의 실행 결과와 이 브라우저에 저장한 메모를 모았습니다. 내용을 편집해 복사하거나 파일로 받을 수 있습니다.</p><textarea id="report-text" spellcheck="false" rows="15">${safe(prepareReport())}</textarea><div class="report-tools"><button class="outline-action" data-action="report-file">텍스트 파일 받기</button><button class="primary-action" data-action="report-copy">내용 복사</button></div><span id="report-status" role="status"></span></div>`);
+}
+async function copyReport(){
+  const t=document.getElementById('report-text');
+  const s=document.getElementById('report-status');
+  try{await navigator.clipboard.writeText(t.value);s.textContent='인계 내용을 복사했습니다.';}
+  catch{t.select();s.textContent='내용을 선택했습니다. 복사 단축키를 눌러 주세요.';}
+}
+function saveFile(content,mime,filename){
+  const url=URL.createObjectURL(new Blob([content],{type:mime}));
+  const link=document.createElement('a');link.href=url;link.download=filename;link.click();
+  setTimeout(()=>URL.revokeObjectURL(url),3000);
+}
+function fileReport(){
+  saveFile(document.getElementById('report-text').value,'text/plain;charset=utf-8',`relay-인계서-${state.project}-20261130.txt`);
+  document.getElementById('report-status').textContent='텍스트 파일을 내보냈습니다.';
+}
+function compareRuns(){
+  const pair=state.compareIds.map(id=>data.pipelines.find(p=>p.id===id));
+  if(pair.length===2&&pair.every(Boolean))openDialog('comparison-modal','파이프라인 실행 비교',pipelineComparison(...pair));
+}
+function clearComparison(){
+  state.compareIds=[];listOnly();
+  document.querySelector('[data-compare-run]')?.focus();
 }
 function render() {
   chartDispose();chartDispose=()=>{};
@@ -106,8 +155,8 @@ function render() {
   sidebar();topbar();
   main.innerHTML=intro()+(state.view==='overview'?overview():`<div id="listing">${renderList(state.view,data,state)}</div>`);
   if(state.view==='overview'){
-    const holder=document.querySelector('#pipeline-chart');
-    const dispose=renderChart(holder,data.series);if(typeof dispose==='function')chartDispose=dispose;
+    orderDesk();
+    chartDispose=mountActivity(document.querySelector('#activity'),data,projects)||(()=>{});
   }
   document.title=`${screens[state.view].name} · Relay`;
 }
@@ -129,14 +178,10 @@ function openDetail(key){
   const [kind,id]=key.split(':');
   const item=data[kindList[kind]]?.find(i=>String(i.id)===id);
   if(!item)return;
-  openDialog('drawer',`${kindName[kind]} 상세`,detailContent(kind,item,data));
+  openDialog('drawer',`${kindName[kind]} 상세`,detailContent(kind,item,data)+handoffDetail(kind,item));
 }
 function openSource(){
   openDialog('info-modal','워크스페이스 정보',`<div class="source-body"><img src="./assets/relay.svg" width="51" height="51" alt=""><h2>Relay</h2><p>GitLab Self-Managed 환경의 CI/CD 운영을 살펴볼 수 있는 공개 데모입니다. 프로젝트, 실행 기록과 인시던트에는 예시 데이터를 사용합니다.</p><dl><div><dt>워크스페이스</dt><dd>majitap</dd></div><div><dt>데이터 기준</dt><dd>2026.11.30 18:30 KST</dd></div><div><dt>프로젝트</dt><dd>${projects.length}개</dd></div></dl><a href="https://github.com/majitap/dash2" target="_blank" rel="noopener">GitHub 저장소 열기 ${icon('up',15)}</a></div>`);
-}
-function alerts(){
-  const rows=data.incidents.filter(i=>i.status!=='resolved');
-  openDialog('info-modal','열린 인시던트',`<div class="alert-list">${rows.length?rows.map(i=>`<button data-detail="incident:${i.id}"><span class="kicon peach">${icon('incident',17)}</span><span><b>${i.title}</b><small>${i.projectName} · INC-${i.id}</small></span>${icon('right',15)}</button>`).join(''):'<p>선택한 프로젝트에 열린 인시던트가 없습니다.</p>'}</div>`);
 }
 function search(){
   openDialog('search-modal','워크스페이스 검색',`<label class="search-field">${icon('search',21)}<input type="search" id="search-input" placeholder="화면, 프로젝트, 실행 번호 검색" autocomplete="off"></label><div id="results"></div><div class="search-foot"><kbd>↑</kbd><kbd>↓</kbd>이동 <kbd>Enter</kbd>열기 <kbd>Esc</kbd>닫기</div>`,'#search-input');
@@ -164,40 +209,39 @@ function showResults(text){
 }
 function downloadCsv(){
   const csv=csvRows(data,state).map(row=>row.map(v=>'"'+String(v??'').replaceAll('"','""')+'"').join(',')).join('\r\n');
-  const url=URL.createObjectURL(new Blob(['\uFEFF',csv],{type:'text/csv;charset=utf-8'}));
-  const a=document.createElement('a');a.href=url;a.download=`relay-pipelines-${state.project}-${state.period}d.csv`;a.click();
-  setTimeout(()=>URL.revokeObjectURL(url),3000);
-  const toast=document.querySelector('#notice');toast.textContent='파이프라인 CSV를 내보냈습니다.';setTimeout(()=>toast.textContent='',2600);
-}
-function menu(){
-  mobileOrigin=document.activeElement;document.body.classList.add('nav-open');
-  document.querySelector('#mobile-shade').hidden=false;
-  document.querySelector('.stage').inert=true;
-  rail.querySelector('.rail-close').focus();
-}
-function closeMenu(){
-  if(!document.body.classList.contains('nav-open'))return;
-  document.body.classList.remove('nav-open');document.querySelector('#mobile-shade').hidden=true;
-  document.querySelector('.stage').inert=false;mobileOrigin?.focus();
+  saveFile('\uFEFF'+csv,'text/csv;charset=utf-8',`relay-pipelines-${state.project}-${state.period}d.csv`);
+  notify('파이프라인 CSV를 내보냈습니다.');
 }
 document.addEventListener('click',e=>{
   if(e.target.closest('.skip')){e.preventDefault();main.focus({preventScroll:true});main.scrollIntoView({block:'start'});return;}
   if(e.target===overlay){const r=overlay.getBoundingClientRect();if(e.clientX<r.left||e.clientX>r.right||e.clientY<r.top||e.clientY>r.bottom)overlay.close();return;}
-  if(e.target.id==='mobile-shade'){closeMenu();return;}
-  const b=e.target.closest('[data-nav],[data-action],[data-detail],[data-page],[data-export],[data-project-link],[data-project-pipelines]');
+  const b=e.target.closest('[data-nav],[data-action],[data-detail],[data-page],[data-export],[data-project-link],[data-project-pipelines],[data-open-comparison],[data-clear-comparison]');
   if(!b)return;
   const ds=b.dataset;
+  if(ds.openComparison!==undefined){compareRuns();return;}
+  if(ds.clearComparison!==undefined){clearComparison();return;}
   if(ds.projectPipelines){go('pipelines',{project:ds.projectPipelines});return;}
   if(ds.nav){go(ds.nav,{status:ds.toStatus});return;}
   if(ds.projectLink){go('overview',{project:ds.projectLink});return;}
   if(ds.detail){openDetail(ds.detail);return;}
-  if(ds.page!==undefined){state.page=Number(ds.page);listOnly();return;}
+  if(ds.page!==undefined){state.page=Number(ds.page);listOnly();document.querySelector('.vw-page-list [aria-current="page"]')?.focus();return;}
   if(ds.export!==undefined){downloadCsv();return;}
-  ({menu, 'close-menu':closeMenu,source:openSource,search,alerts,dismiss:()=>overlay.close()})[ds.action]?.();
+  ({report,'report-copy':copyReport,'report-file':fileReport,source:openSource,search,dismiss:()=>overlay.close()})[ds.action]?.();
 });
 document.addEventListener('change',e=>{
-  if(e.target.id==='project')go(state.view,{project:e.target.value,status:state.status});
-  if(e.target.id==='period')go(state.view,{period:Number(e.target.value),status:state.status});
+  if(e.target.matches('[data-compare-run]')){
+    const id=Number(e.target.dataset.compareRun);
+    state.compareIds=state.compareIds.filter(n=>n!==id);
+    if(e.target.checked&&state.compareIds.length<2)state.compareIds.push(id);
+    listOnly();document.querySelector('[data-compare-run="'+id+'"]')?.focus();return;
+  }
+  if(e.target.matches('[data-sort]')){
+    state.sort=e.target.value==='slowest'?'slowest':'recent';state.page=1;
+    const q=new URLSearchParams(location.hash.split('?')[1]||'');if(state.sort==='recent')q.delete('sort');else q.set('sort',state.sort);
+    history.replaceState(null,'','#pipelines'+(q.size?'?'+q:''));listOnly();document.querySelector('[data-sort]')?.focus();return;
+  }
+  if(e.target.id==='project')go(state.view,{project:e.target.value,status:state.status,sort:state.sort});
+  if(e.target.id==='period')go(state.view,{period:Number(e.target.value),status:state.status,sort:state.sort});
   if(e.target.matches('[data-status]')){state.status=e.target.value;state.page=1;const p=new URLSearchParams(location.hash.split('?')[1]||'');if(state.status==='all')p.delete('status');else p.set('status',state.status);history.replaceState(null,'',`#${state.view}${p.size?'?'+p:''}`);listOnly();document.querySelector('[data-status]')?.focus();}
 });
 document.addEventListener('input',e=>{
@@ -208,13 +252,7 @@ document.addEventListener('compositionend',e=>{
   if(e.target.matches('[data-filter-query]')){state.query=e.target.value;state.page=1;listOnly(true);}
 });
 document.addEventListener('keydown',e=>{
-  if((e.ctrlKey||e.metaKey)&&e.key.toLowerCase()==='k'){e.preventDefault();closeMenu();search();return;}
-  if(e.key==='Escape'&&!overlay.open){closeMenu();return;}
-  if(document.body.classList.contains('nav-open')&&!overlay.open&&e.key==='Tab'){
-    const buttons=[...rail.querySelectorAll('button')].filter(b=>b.getClientRects().length);
-    if(e.shiftKey&&document.activeElement===buttons[0]){e.preventDefault();buttons.at(-1).focus();}
-    else if(!e.shiftKey&&document.activeElement===buttons.at(-1)){e.preventDefault();buttons[0].focus();}
-  }
+  if((e.ctrlKey||e.metaKey)&&e.key.toLowerCase()==='k'){e.preventDefault();search();return;}
   if(!overlay.open||!overlay.classList.contains('search-modal')||e.isComposing)return;
   const idx=searchItems.indexOf(document.activeElement);
   if(e.key==='ArrowDown'||e.key==='ArrowUp'){e.preventDefault();const next=e.key==='ArrowDown'?Math.min(idx+1,searchItems.length-1):idx-1; (next<0?document.querySelector('#search-input'):searchItems[next])?.focus();}
@@ -222,5 +260,5 @@ document.addEventListener('keydown',e=>{
 });
 overlay.addEventListener('close',()=>{document.body.classList.remove('modal-open');if(lastDialogTrigger?.isConnected)lastDialogTrigger.focus();});
 window.addEventListener('hashchange',()=>{if(overlay.open)overlay.close();syncRoute();render();window.scrollTo(0,0);main.focus({preventScroll:true});});
-window.matchMedia('(min-width: 901px)').addEventListener('change',e=>{if(e.matches)closeMenu();});
+initHandoff({getData:()=>data,notify});
 syncRoute();render();

@@ -7,13 +7,13 @@ const stateInfo = {
   success:['성공','positive','check'], failed:['실패','negative','x'], running:['실행 중','blue','play'],
   pending:['대기','amber','clock'], created:['실행 예정','neutral','clock'], canceled:['취소','neutral','stop'], skipped:['건너뜀','neutral','minus'],
   online:['온라인','positive','radio'], paused:['일시 정지','neutral','pause'],
-  opened:['검토 중','blue','merge'], merged:['머지됨','violet','merge'], closed:['닫힘','neutral','stop'],
+  opened:['검토 중','blue','merge'], merged:['병합됨','positive','merge'], closed:['닫힘','neutral','stop'],
   investigating:['조사 중','negative','search'], monitoring:['관찰 중','amber','pulse'], resolved:['해결됨','positive','check'],
 };
 const viewInfo = {
   pipelines:{key:'pipelines',kind:'pipeline',title:'파이프라인 실행 내역',placeholder:'ID, 커밋, 브랜치 검색',statuses:['success','running','failed','pending','canceled','deployed']},
   runners:{key:'runners',kind:'runner',title:'러너 인스턴스',placeholder:'이름, 풀, 태그 검색',statuses:['online','paused']},
-  merges:{key:'mergeRequests',kind:'merge',title:'머지 요청 목록',placeholder:'제목, 프로젝트, 작성자 검색',statuses:['opened','merged','closed']},
+  merges:{key:'mergeRequests',kind:'merge',title:'병합 요청 목록',placeholder:'제목, 프로젝트, 작성자 검색',statuses:['opened','merged','closed']},
   incidents:{key:'incidents',kind:'incident',title:'인시던트 기록',placeholder:'제목, 프로젝트, 담당자 검색',statuses:['investigating','monitoring','resolved']},
 };
 const paths = {
@@ -33,7 +33,7 @@ const escape = value=>String(value??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':
 const displayDate = value=>value ? dates.format(new Date(value)) : '—';
 const formatDuration = seconds=>seconds==null ? '—' : seconds<60 ? `${seconds}초` : `${Math.floor(seconds/60)}분 ${String(seconds%60).padStart(2,'0')}초`;
 const projectById = new Map(projects.map(p=>[p.id,p]));
-const sourceNames = {push:'푸시',merge_request_event:'머지 요청',schedule:'예약 실행',web:'수동 실행'};
+const sourceNames = {push:'푸시',merge_request_event:'병합 요청',schedule:'예약 실행',web:'수동 실행'};
 
 function badge(status) {
   const [label,tone,sign] = stateInfo[status] || [status,'neutral','minus'];
@@ -50,12 +50,16 @@ function searchAndFilter(view,data,options={}) {
   const config = viewInfo[view];
   const words = String(options.query??'').trim().toLocaleLowerCase('ko-KR').split(/\s+/).filter(Boolean);
   const status = config.statuses.includes(options.status) ? options.status : 'all';
-  return data[config.key].filter(item=>{
+  const filtered = data[config.key].filter(item=>{
     if (status==='deployed' && !(item.status==='success' && item.environment)) return false;
     if (status!=='all' && status!=='deployed' && item.status!==status) return false;
     const searchable = [item.id,`#${item.id}`,`!${item.id}`,item.name,item.title,item.ref,item.sha,item.author,item.reviewer,item.owner,item.projectName,item.group,item.pool,item.executor,item.environment,item.region,item.tags?.join(' '),item.status,stateInfo[item.status]?.[0]].filter(Boolean).join(' ').toLocaleLowerCase('ko-KR');
     return words.every(word=>searchable.includes(word));
   });
+  if (view==='pipelines' && options.sort==='slowest') {
+    filtered.sort((a,b)=>b.duration-a.duration || Date.parse(b.createdAt)-Date.parse(a.createdAt));
+  }
+  return filtered;
 }
 function openItem(kind,item,body,extra='') {
   return `<button type="button" class="vw-open ${extra}" data-detail="${kind}:${escape(item.id)}" aria-label="${escape(item.title || item.name)} 상세 보기">${body}</button>`;
@@ -65,17 +69,23 @@ function projectMark(id) {
   return `<span class="vw-project"><i style="--vw-project-color:${project?.color || '#a0aebb'}"></i>${escape(project?.name||id)}</span>`;
 }
 function titleCell(kind,item,secondary) {
-  return `<td class="vw-title-cell">${openItem(kind,item,`<span class="vw-record-title">${escape(item.title)}</span><span class="vw-subline">${secondary}</span>`)}</td>`;
+  return `<td class="vw-title-cell">${openItem(kind,item,`<span class="vw-record-title">${escape(item.title)}</span><span class="vw-subline">${secondary}</span><span class="vw-inline-project">${projectMark(item.projectId)}</span>`)}</td>`;
 }
-function pipelineTable(list,data,compact=false) {
-  const rows = list.map(p=>`<tr>${titleCell('pipeline',p,`<b>#${p.id}</b><span class="vw-sub-sep">·</span>${icon('branch',11)}<span>${escape(p.ref)}</span>`)}
+function pipelineTable(list,data,options={},compact=false) {
+  const selected = options.compareIds || [];
+  function selection(p) {
+    if (compact) return '';
+    const checked = selected.includes(p.id);
+    return `<td class="vw-check-col"><label class="vw-check"><input type="checkbox" data-compare-run="${p.id}" aria-label="파이프라인 #${p.id} 비교 선택" ${checked?'checked':''} ${selected.length>=2&&!checked?'disabled':''}></label></td>`;
+  }
+  const rows = list.map(p=>`<tr${!compact&&selected.includes(p.id)?' class="vw-selected"':''}>${selection(p)}${titleCell('pipeline',p,`<b>#${p.id}</b><span class="vw-sub-sep">·</span>${icon('branch',11)}<span>${escape(p.ref)}</span>`)}
     <td class="vw-project-col">${projectMark(p.projectId)}</td><td>${badge(p.status)}</td>
     <td class="vw-duration-col vw-numeric">${p.status==='pending'?'—':formatDuration(p.duration)}</td><td class="vw-time-col" title="${displayDate(p.createdAt)}">${ago(p.createdAt,data.asOf)}</td></tr>`).join('');
-  return `<div class="vw-table-wrap"><table class="vw-table ${compact?'vw-compact':''}"><thead><tr><th scope="col">파이프라인</th><th scope="col" class="vw-project-col">프로젝트</th><th scope="col">상태</th><th scope="col" class="vw-duration-col">소요 시간</th><th scope="col" class="vw-time-col">시작 시각</th></tr></thead><tbody>${rows}</tbody></table></div>`;
+  return `<div class="vw-table-wrap"><table class="vw-table ${compact?'vw-compact':'vw-selectable'}"><thead><tr>${compact?'':'<th scope="col" class="vw-check-col">선택</th>'}<th scope="col">파이프라인</th><th scope="col" class="vw-project-col">프로젝트</th><th scope="col">상태</th><th scope="col" class="vw-duration-col">소요 시간</th><th scope="col" class="vw-time-col">시작 시각</th></tr></thead><tbody>${rows}</tbody></table></div>`;
 }
 function mergeTable(list,data) {
   const rows = list.map(item=>`<tr>${titleCell('merge',item,`<b>!${item.id}</b><span class="vw-sub-sep">·</span>${escape(item.ref)}`)}<td class="vw-project-col">${projectMark(item.projectId)}</td><td>${badge(item.status)}</td><td class="vw-duration-col">${escape(item.author)}</td><td class="vw-time-col">${ago(item.createdAt,data.asOf)}</td></tr>`).join('');
-  return `<div class="vw-table-wrap"><table class="vw-table"><thead><tr><th scope="col">머지 요청</th><th scope="col" class="vw-project-col">프로젝트</th><th scope="col">상태</th><th scope="col" class="vw-duration-col">작성자</th><th scope="col" class="vw-time-col">등록 시각</th></tr></thead><tbody>${rows}</tbody></table></div>`;
+  return `<div class="vw-table-wrap"><table class="vw-table"><thead><tr><th scope="col">병합 요청</th><th scope="col" class="vw-project-col">프로젝트</th><th scope="col">상태</th><th scope="col" class="vw-duration-col">작성자</th><th scope="col" class="vw-time-col">등록 시각</th></tr></thead><tbody>${rows}</tbody></table></div>`;
 }
 function severity(item) {
   return item.severity==='critical' ? '높음' : '보통';
@@ -88,20 +98,27 @@ function slots(runner) {
   return `<span class="vw-slots" role="img" aria-label="작업 슬롯 ${runner.capacity}개 중 ${runner.active}개 사용">${Array.from({length:runner.capacity},(_,n)=>`<i class="${n<runner.active?'is-busy':''}"></i>`).join('')}</span>`;
 }
 function runnerCards(list) {
-  return `<div class="vw-runner-grid">${list.map(r=>`<article class="vw-runner"><div class="vw-runner-top"><span class="vw-server-icon">${icon('server',20)}</span>${badge(r.status)}</div>
-    ${openItem('runner',r,`<span class="vw-record-title">${escape(r.name)}</span>${icon('next',14)}`,'vw-runner-name')}<p>${escape(r.pool)}<span>·</span>${escape(r.executor)}</p>
-    <div class="vw-slot-meta"><span>사용 슬롯</span><strong>${r.active} / ${r.capacity}</strong></div>${slots(r)}</article>`).join('')}</div>`;
+  return `<div class="vw-runners">${list.map(r=>`<article class="vw-runner">
+    <div class="vw-machine"><span class="vw-server-icon">${icon('server',19)}</span><div>${openItem('runner',r,`<span class="vw-record-title">${escape(r.name)}</span>${icon('next',12)}`,'vw-runner-name')}<p>${escape(r.pool)} · ${escape(r.executor)}</p></div></div>
+    <div class="vw-region"><span>리전</span><strong>${escape(r.region)}</strong></div>
+    <div class="vw-runner-slots"><div class="vw-slot-meta"><span>사용 슬롯</span><strong>${r.active} / ${r.capacity}</strong></div>${slots(r)}</div>
+    <div class="vw-runner-status">${badge(r.status)}</div></article>`).join('')}</div>`;
 }
 const empty = '<div class="vw-empty"><span class="vw-empty-icon">'+icon('search',22)+'</span><strong>표시할 항목이 없습니다</strong><span>다른 프로젝트, 기간 또는 검색 조건을 선택해 보세요.</span></div>';
 
 export function recentPipelines(data) {
   const items = data.pipelines.slice(0,5);
-  return `<section class="vw-panel vw-recent"><div class="vw-heading"><h2>최근 파이프라인</h2><button type="button" class="vw-link" data-nav="pipelines">전체 보기 ${icon('arrow',14)}</button></div>${items.length?pipelineTable(items,data,true):empty}</section>`;
+  return `<section class="vw-panel vw-recent"><div class="vw-heading"><h2>최근 파이프라인</h2><button type="button" class="vw-link" data-nav="pipelines">전체 보기 ${icon('arrow',14)}</button></div>${items.length?pipelineTable(items,data,{},true):empty}</section>`;
 }
 function controls(view,options) {
   const config = viewInfo[view];
   const select = config.statuses.map(s=>`<option value="${s}" ${options.status===s?'selected':''}>${s==='deployed'?'성공한 배포':stateInfo[s][0]}</option>`).join('');
-  return `<div class="vw-controls"><label class="vw-search">${icon('search')}<input data-filter-query type="search" placeholder="${config.placeholder}" aria-label="${config.placeholder}" value="${escape(options.query)}"></label><label class="vw-select">${icon('filter',15)}<select data-status aria-label="상태 필터"><option value="all">모든 상태</option>${select}</select>${icon('down',12)}</label></div>`;
+  const sort = view==='pipelines' ? `<label class="vw-select vw-sort"><select data-sort aria-label="실행 정렬"><option value="recent">최근 실행순</option><option value="slowest" ${options.sort==='slowest'?'selected':''}>오래 걸린 순</option></select>${icon('down',12)}</label>` : '';
+  return `<div class="vw-controls"><label class="vw-search">${icon('search')}<input data-filter-query type="search" placeholder="${config.placeholder}" aria-label="${config.placeholder}" value="${escape(options.query)}"></label><label class="vw-select">${icon('filter',15)}<select data-status aria-label="상태 필터"><option value="all">모든 상태</option>${select}</select>${icon('down',12)}</label>${sort}</div>`;
+}
+function compareControls(ids=[]) {
+  const names=ids.map(id=>`#${escape(id)}`).join(' · ');
+  return `<div class="vw-compare-bar"><span class="vw-selection-count" role="status"><strong>${ids.length} / 2</strong> 선택<span class="vw-selection-ids">${names}</span></span><div class="vw-compare-actions">${ids.length?'<button class="vw-clear" type="button" data-clear-comparison>선택 해제</button>':''}<button type="button" class="vw-compare-open" data-open-comparison ${ids.length===2?'':'disabled'}>두 실행 비교</button></div></div>`;
 }
 function pagination(total,page) {
   const pages = Math.max(1,Math.ceil(total/pageSize));
@@ -117,13 +134,51 @@ export function renderList(view,data,options={}) {
   const page = Math.max(1,Math.min(Number(options.page)||1,Math.ceil(filtered.length/pageSize)));
   const list = filtered.slice((page-1)*pageSize,page*pageSize);
   const render = {pipelines:pipelineTable,runners:runnerCards,merges:mergeTable,incidents:incidentTable}[view];
-  return `<section class="vw-panel"><div class="vw-heading"><h2>${config.title} <span class="vw-count">${counts.format(data[config.key].length)}</span></h2>${view==='pipelines'?`<button type="button" class="vw-export" data-export>${icon('download',14)} CSV 내보내기</button>`:''}</div>${controls(view,options)}${list.length?render(list,data):empty}${pagination(filtered.length,page)}</section>`;
+  return `<section class="vw-panel"><div class="vw-heading"><h2>${config.title} <span class="vw-count">${counts.format(filtered.length)}</span></h2>${view==='pipelines'?`<button type="button" class="vw-export" data-export>${icon('download',14)} CSV 내보내기</button>`:''}</div>${controls(view,options)}${view==='pipelines'?compareControls(options.compareIds):''}${list.length?render(list,data,options):empty}${pagination(filtered.length,page)}</section>`;
 }
 export function csvRows(data,options={}) {
   return [['ID','프로젝트','제목','상태','브랜치','커밋','작성자','트리거','환경','시작 (UTC)','종료 (UTC)','소요 시간 (초)'],...searchAndFilter('pipelines',data,options).map(p=>[p.id,p.projectName,p.title,stateInfo[p.status][0],p.ref,p.sha,p.author,sourceNames[p.source],p.environment||'',p.createdAt,p.finishedAt||'',p.duration])];
 }
 function fields(rows) {
   return `<dl class="vw-detail-fields">${rows.filter(([,v])=>v!=null).map(([k,v])=>`<div><dt>${escape(k)}</dt><dd>${escape(v)}</dd></div>`).join('')}</dl>`;
+}
+function elapsed(item) {
+  return item && item.startedAt !== null && item.status!=='pending' ? item.duration : null;
+}
+function delta(first,second) {
+  if (first==null || second==null) return '';
+  const diff = second-first;
+  const label = diff===0 ? '차이 없음' : `${formatDuration(Math.abs(diff))} ${diff>0?'증가':'감소'}`;
+  return `<small class="vw-delta ${diff>0?'vw-longer':diff<0?'vw-shorter':''}">${label}</small>`;
+}
+export function pipelineComparison(first,second) {
+  if (!first || !second || first.id===second.id) return empty;
+  function row(label,left,right) {
+    return `<tr><th scope="row">${escape(label)}</th><td>${left}</td><td>${right}</td></tr>`;
+  }
+  function runHeader(p) {
+    return `<th scope="col"><button type="button" class="vw-run-ref" data-detail="pipeline:${p.id}" aria-label="파이프라인 #${p.id} 상세 보기">#${p.id} ${icon('next',12)}</button><span class="vw-run-project">${escape(p.projectName)}</span></th>`;
+  }
+  function stageValue(job) {
+    if (!job) return '<span class="vw-missing">단계 없음</span>';
+    const runtime=elapsed(job);
+    return `${badge(job.status)}${runtime!==null?`<span class="vw-stage-time">${formatDuration(runtime)}</span>`:''}`;
+  }
+  const [a,b]=[first,second].map(p=>new Map(p.jobs.map(job=>[job.name,job])));
+  const keys=[...new Set([...a.keys(),...b.keys()])];
+  const labels={validate:'구성 검증',test:'단위 테스트',build:'빌드',deploy:'배포'};
+  const stages=keys.map(key=>row(labels[key]||a.get(key)?.label||b.get(key).label,stageValue(a.get(key)),stageValue(b.get(key))+delta(elapsed(a.get(key)),elapsed(b.get(key))))).join('');
+  const partial=[first,second].some(p=>p.status==='running');
+  const totalA=elapsed(first), totalB=elapsed(second);
+  return `<div class="vw-comparison"><p id="vw-compare-hint">시간 차이는 #${first.id} 기준입니다.${partial?' 진행 중인 실행에는 데이터 기준 시각까지의 경과 시간을 표시합니다.':''}</p><table class="vw-compare-table" aria-label="파이프라인 실행 비교" aria-describedby="vw-compare-hint">
+    <thead><tr><th scope="col">비교 항목</th>${runHeader(first)}${runHeader(second)}</tr></thead><tbody>
+    ${row('실행 상태',badge(first.status),badge(second.status))}
+    ${row('브랜치',escape(first.ref),escape(second.ref))}
+    ${row('커밋',escape(first.sha),escape(second.sha))}
+    ${row('환경',escape(first.environment||'—'),escape(second.environment||'—'))}
+    ${row('시작 시각',escape(displayDate(first.createdAt)),escape(displayDate(second.createdAt)))}
+    ${row('총 소요 시간',formatDuration(totalA),formatDuration(totalB)+delta(totalA,totalB))}
+    </tbody><tbody><tr class="vw-stage-heading"><th colspan="3" scope="rowgroup">작업 단계별 소요 시간</th></tr>${stages}</tbody></table></div>`;
 }
 function pipelineDetails(item) {
   return fields([['프로젝트',item.group+'/'+item.projectName],['브랜치',item.ref],['커밋',item.sha],['실행자',item.author],['트리거',sourceNames[item.source]],['환경',item.environment],['시작 시각',displayDate(item.createdAt)],['소요 시간',item.status==='pending'?'—':formatDuration(item.duration)]])+
@@ -134,7 +189,7 @@ function runnerDetails(item) {
     `<section class="vw-detail-section"><h3>슬롯 사용 현황</h3>${slots(item)}</section><section class="vw-detail-section"><h3>연결된 프로젝트</h3><div class="vw-projects">${item.projects.map(projectMark).join('')}</div></section>`;
 }
 function mergeDetails(item) {
-  return fields([['프로젝트',item.group+'/'+item.projectName],['작성자',item.author],['검토자',item.reviewer],['등록 시각',displayDate(item.createdAt)],[item.status==='merged'?'머지 시각':'종료 시각',item.closedAt ? displayDate(item.closedAt) : null]])+
+  return fields([['프로젝트',item.group+'/'+item.projectName],['작성자',item.author],['검토자',item.reviewer],['등록 시각',displayDate(item.createdAt)],[item.status==='merged'?'병합 시각':'종료 시각',item.closedAt ? displayDate(item.closedAt) : null]])+
     `<section class="vw-detail-section"><h3>브랜치 변경 방향</h3><div class="vw-ref-flow"><span>${icon('branch',14)}${escape(item.ref)}</span>${icon('arrow',16)}<span>${escape(item.target)}</span></div></section>`;
 }
 function incidentDetails(item) {
