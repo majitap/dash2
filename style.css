@@ -1,12 +1,9 @@
-@font-face {
-  font-family:"Relay Sans";src:url("./assets/pretendard-variable.woff2") format("woff2");font-weight:100 900;font-display:swap;
-}
 :root{
   color-scheme:light;--ink:#1e303a;--muted:#526472;--line:#d9e1e6;--navy:#203c5a;--blue:#245889;--paper:#fff;--bg:#f6f8fa;
   --mono:ui-monospace,SFMono-Regular,Consolas,"Liberation Mono",monospace;--gutter:clamp(18px,4.15vw,72px);--width:1610px;
 }
 *{box-sizing:border-box}
-body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.5 "Relay Sans",system-ui,"Malgun Gothic",sans-serif;-webkit-font-smoothing:antialiased}
+body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.5 "NanumBarunGothic",system-ui,"Malgun Gothic",sans-serif;-webkit-font-smoothing:antialiased}
 h1,h2,h3,h4,p{margin:0}button,input,select,textarea{font:inherit;color:inherit}button{border:0;background:none;cursor:pointer}button:disabled{cursor:default}
 button,a,input,select,textarea{touch-action:manipulation}a{color:var(--blue);text-underline-offset:3px}
 :focus-visible{outline:3px solid #2676b6;outline-offset:3px}

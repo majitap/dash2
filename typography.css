@@ -1,0 +1,119 @@
+/* Original, self-hosted NAVER web fonts. Both faces are static designs. */
+@font-face {
+  font-family: "NanumBarunGothic";
+  src: url("./assets/nanum-barun-gothic-regular.woff2") format("woff2");
+  font-style: normal;
+  font-weight: 100 599;
+  font-display: swap;
+}
+
+@font-face {
+  font-family: "NanumBarunGothic";
+  src: url("./assets/nanum-barun-gothic-bold.woff2") format("woff2");
+  font-style: normal;
+  font-weight: 600 900;
+  font-display: swap;
+}
+
+:root {
+  --relay-ui-font: "NanumBarunGothic", "Malgun Gothic", "Apple SD Gothic Neo", sans-serif;
+  --mono: var(--relay-ui-font);
+}
+
+body,
+.fl-board,
+.ac-lane-name,
+.hf-context,
+.hf-kind,
+.hf-project,
+.hf-tabs span,
+.project-health .ph-stat,
+.ph-stat em,
+.ph-mobile-label,
+.vw-selection-ids,
+.vw-subline,
+.vw-detail-identity > span:first-child,
+.vw-run-ref,
+.vw-jobs small,
+.fl-select-wrap select,
+.fl-runref small,
+.fl-duration,
+.fl-timebox output,
+.fl-timebox small,
+.fl-seek > div {
+  font-family: var(--relay-ui-font);
+}
+
+body {
+  font-synthesis: none;
+  line-height: 1.55;
+}
+
+.vw-subline,
+.vw-compare-table,
+.fl-runref,
+.fl-duration,
+.fl-timebox,
+.ac-axis-track {
+  font-variant-numeric: tabular-nums;
+}
+
+.vw-record-title,
+.vw-detail-fields dd,
+.vw-jobs strong {
+  font-size: 15px;
+  line-height: 1.5;
+}
+
+.vw-record-title,
+.hf-record b {
+  letter-spacing: -.015em;
+}
+
+.vw-table {
+  font-size: 14px;
+}
+
+.vw-count,
+.vw-table th,
+.vw-detail-fields dt,
+.vw-jobs small,
+.vw-job-time,
+.vw-events time,
+.vw-subline,
+.hf-context,
+.hf-kind,
+.hf-project,
+.ph-mobile-label {
+  font-size: 13px;
+}
+
+.ph-stat em,
+.ph-scale small,
+.ac-axis small,
+.fl-timebox small,
+.fl-seek > div {
+  font-size: 12px;
+}
+
+.vw-detail-fields dd,
+.hf-detail textarea,
+.report-body textarea {
+  line-height: 1.6;
+}
+
+@media (max-width: 540px) {
+  .ph-mobile-label,
+  .vw-table th,
+  .hf-context,
+  .hf-kind,
+  .hf-project {
+    font-size: 12px;
+  }
+
+  .hf-detail textarea,
+  .report-body textarea,
+  .search-field input {
+    font-size: 16px;
+  }
+}

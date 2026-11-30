@@ -1,195 +1,232 @@
-const stages=[['validate','검증'],['test','테스트'],['build','빌드'],['deploy','배포']];
-const label={success:'성공',running:'실행 중',failed:'실패',pending:'대기',created:'예정',skipped:'건너뜀',canceled:'취소',none:'단계 없음',empty:'실행 없음'};
-const color={success:'#72dec1',running:'#92a9ff',failed:'#ff897d',pending:'#ebc67c',created:'#6d7f98',canceled:'#a1acbc',skipped:'#65758b',none:'#4e5e71',empty:'#4e5e71'};
-const paths={
-  success:'<path d="m5.5 10 3 3 6-6"/>',
-  running:'<path d="m7 6 4 4-4 4m4-8 4 4-4 4"/>',
-  failed:'<path d="m7 7 6 6m0-6-6 6"/>',
-  pending:'<path d="M8 6.5v7m4-7v7"/>',
-  created:'<circle cx="10" cy="10" r="1.5" fill="currentColor" stroke="none"/>',
-  skipped:'<path d="m6 13 7-6m1 0v6"/>',
-  canceled:'<path d="M6.5 10h7"/>',
-  none:'<path d="M7 10h6"/>',
-  empty:'<path d="M7 10h6"/>'
+import {icon} from './icons.js';
+
+const stages = [
+  ['validate','검증','terminal'], ['test','테스트','activity'],
+  ['build','빌드','layers'], ['deploy','배포','deploy']
+];
+const statusNames = {success:'성공',running:'실행 중',failed:'실패',pending:'대기',created:'예정',skipped:'건너뜀',canceled:'취소',none:'해당 없음',empty:'실행 없음'};
+const symbols = {
+  success:'<path d="m4 9 3.2 3.2L14 5.4"/>',
+  running:'<path d="m5.4 4.8 4.2 4.2-4.2 4.2m4.4-8.4 4.2 4.2-4.2 4.2"/>',
+  failed:'<path d="m5 5 8 8m0-8-8 8"/>',
+  pending:'<path d="M6.3 4.8v8.4m5.4-8.4v8.4"/>',
+  created:'<circle cx="9" cy="9" r="2.2"/>',
+  skipped:'<path d="m4.5 12.5 8-7m-5 0h5v5"/>',
+  canceled:'<path d="m5.3 12.7 7.4-7.4"/>',
+  none:'<path d="M5.5 9h7"/>',
+  play:'<path d="m6 4 7 5-7 5z" fill="currentColor" stroke="none"/>',
+  pause:'<path d="M6 4.5v9m6-9v9" stroke-width="2.6"/>',
+  prev:'<path d="m11.5 4-5 5 5 5"/>',next:'<path d="m6.5 4 5 5-5 5"/>',
+  filter:'<path d="M2.5 4.5h13m-10.8 4.5h8.6m-6.3 4.5h4"/>',
+  chevron:'<path d="m5.5 7.5 3.5 3.5 3.5-3.5"/>'
 };
-const controlIcons={
-  prev:'<path d="m12 4-6 5 6 5"/>',next:'<path d="m6 4 6 5-6 5"/>',
-  play:'<path d="m6 3.5 8 5.5-8 5.5z" fill="currentColor" stroke="none"/>',
-  pause:'<path d="M6 4v10m6-10v10" stroke-width="2.5"/>'
+const projectSymbols = {
+  'core-api':'<path d="m6.3 4.8-3.9 4.2 3.9 4.2m5.4-8.4 3.9 4.2-3.9 4.2"/>',
+  'web-console':'<rect x="2.2" y="3.2" width="13.6" height="11.6" rx="2"/><path d="M2.5 6.7h13m-10.1-2h.6"/>',
+  'payment-gateway':'<rect x="2" y="4" width="14" height="10" rx="2"/><path d="M2.3 7.6h13.4M5 11h2.6"/>',
+  'infra-config':'<path d="m9 2.5 6.6 3.4L9 9.4 2.4 5.9Zm-6.5 6.3L9 12.3l6.5-3.5M2.5 12.2 9 15.5l6.5-3.3"/>',
+  'event-stream':'<path d="M2 9h2.8l2.1-5 3.6 10 2.6-7 1.2 2h1.7"/>',
+  'mobile-app':'<rect x="4.5" y="1.8" width="9" height="14.4" rx="2"/><path d="M7.8 13.7h2.4"/>'
 };
-let instance=0;
-function esc(v) {
-  return String(v).replace(/[<>&"']/g,c=>({'<':'&lt;','>':'&gt;','&':'&amp;','"':'&quot;',"'":'&#39;'})[c]);
+let sequence = 0;
+
+function escape(value) {
+  return String(value).replace(/[<>&"']/g,c=>({'<':'&lt;','>':'&gt;','&':'&amp;','"':'&quot;',"'":'&#39;'})[c]);
 }
-function clock(t, seconds=false) {
-  return new Date(t+9*3_600_000).toISOString().slice(11,seconds?19:16);
+function clock(time,seconds=false) {
+  return new Date(time+9*3_600_000).toISOString().slice(11,seconds?19:16);
 }
-function duration(sec) {
-  return `${Math.floor(sec/60)}:${String(sec%60).padStart(2,'0')}`;
+function glyph(shape) {
+  return `<svg aria-hidden="true" viewBox="0 0 18 18" fill="none" stroke="currentColor" stroke-width="1.65" stroke-linecap="round" stroke-linejoin="round">${shape}</svg>`;
 }
-function svg(content,view='0 0 20 20') {
-  return `<svg aria-hidden="true" viewBox="${view}" fill="none" stroke="currentColor" stroke-width="1.65" stroke-linecap="round" stroke-linejoin="round">${content}</svg>`;
+function statusAt(run,time) {
+  if(!run)return 'empty';
+  if(run.finishedAt && Date.parse(run.finishedAt)<=time)return run.status;
+  return run.jobs.some(job=>job.startedAt && Date.parse(job.startedAt)<=time)?'running':'pending';
 }
-function glyph(state) { return svg(paths[state]||paths.none); }
-function toolIcon(key) {return svg(controlIcons[key],'0 0 18 18');}
-function stateAt(run,time) {
-  if(!run) return 'empty';
-  if(run.finishedAt && Date.parse(run.finishedAt)<=time) return run.status;
-  return run.jobs.some(j=>j.startedAt && Date.parse(j.startedAt)<=time)?'running':'pending';
-}
-function stageAt(job,time,runState) {
-  if(!job)return {state:'none',value:'',title:'이 실행에 구성되지 않은 단계'};
+function cellAt(job,time,overall) {
+  if(!job)return {state:'none',value:'—',title:'이 실행에 구성되지 않은 단계'};
   const started=job.startedAt?Date.parse(job.startedAt):null;
-  const terminal=['success','failed','canceled'].includes(runState);
-  let state;
-  let seconds=0;
-  if(started===null || started>time) {
-    if(terminal && job.status==='skipped')state='skipped';
-    else if(job.status==='pending')state='pending';
-    else state='created';
-  } else {
+  let state='created',value='';
+  if(started!==null && time>=started) {
     const elapsed=Math.max(0,Math.floor((time-started)/1000));
-    seconds=Math.min(job.duration,elapsed);
-    state=elapsed<job.duration || job.status==='running'?'running':job.status;
+    const spent=Math.min(elapsed,job.duration);
+    state=elapsed<job.duration||job.status==='running'?'running':job.status;
+    value=`${Math.floor(spent/60)}:${String(spent%60).padStart(2,'0')}`;
+  } else if(['failed','success','canceled'].includes(overall) && job.status==='skipped') {
+    state='skipped';
+  } else if(job.status==='pending') {
+    state='pending';
   }
-  const value=started!==null && started<=time ? duration(seconds) : (state==='skipped'?'건너뜀':state==='pending'?'대기':'');
-  const title=`${job.label} · ${label[state]}${value && value!==label[state]?` · ${value}`:''}`;
-  return {state,value,title};
+  return {state,value:value||statusNames[state],title:`${job.label} · ${statusNames[state]}${value?' · '+value:''}`};
 }
 
-// Each connector follows one real adjacency in the run. Unconfigured deployment stages have no track.
-function trackDrawing(cells) {
-  const x=i=>125+i*250;
-  const y=state=>state==='success'?18:state==='failed'?30:state==='running'?23:26;
-  const tail=last=>Math.min(997,x(last)+75);
-  const enabled=cells.map((c,i)=>c.state!=='none'?i:-1).filter(i=>i>=0);
-  let lines='';
-  enabled.forEach((i,position)=>{
-    const cell=cells[i],h=y(cell.state),before=enabled[position-1];
-    const px=before===undefined?0:x(before),py=before===undefined?26:y(cells[before].state);
-    const mid=(px+x(i))/2;
-    const solid=['success','failed','running','canceled'].includes(cell.state);
-    const waiting=cell.state==='pending';
-    const d=`M${px},${py} H${mid-32} C${mid-13},${py} ${mid-13},${h} ${mid+6},${h} H${x(i)}`;
-    const stroke=solid?color[cell.state]:waiting?color.pending:color.created;
-    lines+=`<path d="${d}" class="fl-rail-line" stroke="${stroke}" stroke-opacity="${solid?'.77':'.68'}" stroke-width="${solid?'2':'1.2'}" ${solid?'':'stroke-dasharray="3 5"'}/>`;
-    if(cell.state==='running')lines+=`<path d="${d}" class="fl-current-line" stroke="#c0caff" stroke-width="2" stroke-dasharray="7 110"/>`;
+function tracks(cells) {
+  // A normalized coordinate space keeps packet routes and stage columns aligned at every size.
+  const x=i=>125+250*i;
+  let before=-1;
+  const paths=[];
+  cells.forEach((cell,i)=>{
+    if(cell.state==='none')return;
+    const start=before<0?0:x(before), finish=x(i);
+    const mid=(start+finish)/2;
+    const lift=cell.state==='running'?-5:cell.state==='failed'?6:0;
+    const d=lift
+      ? `M${start} 30 H${mid-32} L${mid-21} ${30+lift} H${mid+20} L${mid+31} 30 H${finish}`
+      : `M${start} 30 H${finish}`;
+    paths.push(`<path class="fl-link fl-s-${cell.state}" d="${d}"/>`);
+    if(cell.state==='running')paths.push(`<path class="fl-packet" d="${d}" pathLength="100"/>`);
+    before=i;
   });
-  if(enabled.length) {
-    const li=enabled.at(-1),s=cells[li].state;
-    lines+=`<path class="fl-rail-line" d="M${x(li)},${y(s)}H${tail(li)}" stroke="${color[s]}" stroke-opacity=".65" stroke-dasharray="${s==='success'?'0':'2 3'}"/>`;
-  }
-  const metrics=cells.map((cell,i)=>`<span class="fl-stage fl-s-${cell.state}" style="--fl-x:${12.5+i*25}%;--fl-y:${y(cell.state)}px;--fl-s:${color[cell.state]}" title="${esc(cell.title)}">
-    <span class="fl-node">${glyph(cell.state)}</span>${cell.value?`<span class="fl-duration">${esc(cell.value)}</span>`:''}</span>`).join('');
-  return `<svg class="fl-wires" viewBox="0 0 1000 52" preserveAspectRatio="none" aria-hidden="true">${lines}</svg>${metrics}`;
+  const nodes=cells.map((cell,i)=>`<span class="fl-stage fl-s-${cell.state}" title="${escape(cell.title)}" style="--fl-pos:${12.5+25*i}%">
+    <span class="fl-node">${glyph(symbols[cell.state])}<span class="fl-duration">${escape(cell.value)}</span></span></span>`).join('');
+  return `<svg class="fl-wires" viewBox="0 0 1000 60" preserveAspectRatio="none" aria-hidden="true">${paths.join('')}</svg>${nodes}`;
 }
-
+function laneFrame(lane,time,override) {
+  const eligible=lane.records.filter(record=>Date.parse(record.createdAt)<=time);
+  const run=eligible.find(record=>record.id===override)||eligible[0];
+  const overall=statusAt(run,time);
+  const cells=stages.map(([stage])=>cellAt(run?.jobs.find(job=>job.stage===stage),time,overall));
+  return {project:lane.project,eligible,run,overall,cells};
+}
+function drawLane({project,eligible,run,overall,cells},historical) {
+  const id=escape(project.id),name=escape(project.name);
+  const details=run?`data-detail="pipeline:${run.id}"${historical?' data-flow-historical="true"':''}`:'disabled';
+  const title=escape(run?`${project.name} #${run.id} ${statusNames[overall]}. ${cells.map((c,i)=>stages[i][1]+' '+statusNames[c.state]).join(', ')}. 실행 상세 보기`:`${project.name} 이 시점에 실행 없음`);
+  const picker=run?`<label class="fl-select-wrap"><select data-flow-select="${id}" aria-label="${name} 실행 선택">${eligible.map(r=>`<option value="${r.id}"${r.id===run.id?' selected':''}>#${r.id}</option>`).join('')}</select>${glyph(symbols.chevron)}</label>`:'<span class="fl-no-run">실행 없음</span>';
+  const mark=projectSymbols[project.id]||projectSymbols['core-api'];
+  const tint=/^#[0-9a-f]{6}$/i.test(project.color)?project.color:'#98b9da';
+  return `<div class="fl-lane fl-row-${overall}"><div class="fl-project">
+    <span class="fl-emblem" style="--fl-tint:${tint}">${glyph(mark)}</span>
+    <div class="fl-project-id"><button type="button" class="fl-name" ${details} tabindex="-1" title="${title}">${name}</button>
+    <div class="fl-runref">${picker}${run?`<small title="${escape(run.ref)}">${escape(run.ref)}</small>`:''}</div></div>
+    </div><button type="button" class="fl-track" data-flow-project="${id}" ${details} aria-label="${title}">${tracks(cells)}</button></div>`;
+}
+function history(lanes,start,now) {
+  const moments=new Set([start,now]);
+  const bins=Array.from({length:60},()=>({count:0,failed:false}));
+  for(const {records} of lanes)for(const run of records) {
+    const edges=new Set([Date.parse(run.createdAt),Date.parse(run.finishedAt)]);
+    for(const job of run.jobs)if(job.startedAt) {
+      const begun=Date.parse(job.startedAt);
+      edges.add(begun);
+      if(job.status!=='running')edges.add(begun+job.duration*1000);
+    }
+    for(const time of edges)if(time>=start && time<=now) {
+      moments.add(time);
+      const bin=bins[Math.min(59,Math.floor((time-start)/30_000))];
+      bin.count++;
+      if(run.status==='failed' && time===Date.parse(run.finishedAt))bin.failed=true;
+    }
+  }
+  const peak=Math.max(1,...bins.map(b=>b.count));
+  return {times:[...moments].sort((a,b)=>a-b),bars:bins.map(bin=>
+    `<i class="${bin.failed?'fl-bin-failed':''}" style="--fl-h:${bin.count?Math.round(18+82*bin.count/peak):8}%"></i>`).join('')};
+}
 export function mountFlow(container,data,projects) {
-  const uid=`fl-${++instance}`;
+  const uid=`fl-${++sequence}`;
   const now=Date.parse(data.asOf),start=now-30*60_000;
   const lanes=projects.filter(p=>data.project==='all'||p.id===data.project).map(project=>{
-    const records=data.pipelines.filter(run=>run.projectId===project.id).sort((a,b)=>Date.parse(b.createdAt)-Date.parse(a.createdAt));
-    const inRange=records.filter(run=>Date.parse(run.createdAt)>=start || (!run.finishedAt || Date.parse(run.finishedAt)>=start));
-    // Include the preceding last-known run so the first frame is a faithful snapshot.
-    const baseline=records.find(run=>Date.parse(run.createdAt)<start);
-    if(baseline && !inRange.includes(baseline))inRange.push(baseline);
-    return {project,records:inRange};
+    const all=data.pipelines.filter(run=>run.projectId===project.id).sort((a,b)=>Date.parse(b.createdAt)-Date.parse(a.createdAt));
+    const records=all.filter(run=>Date.parse(run.createdAt)>=start || !run.finishedAt || Date.parse(run.finishedAt)>=start);
+    const previous=all.find(run=>Date.parse(run.createdAt)<start);
+    if(previous && !records.includes(previous))records.push(previous);
+    return {project,records};
   });
-  const events=new Set([start,now]);
-  for(const {records} of lanes)for(const run of records) {
-    const dates=[Date.parse(run.createdAt),Date.parse(run.finishedAt)];
-    for(const job of run.jobs)if(job.startedAt) {
-      const t=Date.parse(job.startedAt);
-      dates.push(t);
-      if(job.status!=='running')dates.push(t+job.duration*1000);
-    }
-    for(const t of dates)if(t>=start && t<=now)events.add(t);
-  }
-  const times=[...events].sort((a,b)=>a-b);
+  const {times,bars}=history(lanes,start,now);
   const overrides=new Map();
-  let time=now,timer=null;
   const board=document.createElement('section');
   board.className='fl-board';
-  board.setAttribute('aria-labelledby',`${uid}-title`);
+  board.setAttribute('aria-labelledby',uid+'-title');
+  board.innerHTML=`<header class="fl-head">
+    <div class="fl-heading"><h2 id="${uid}-title">배포 흐름도</h2><p class="fl-subtitle">프로젝트별 최근 실행 · 경로를 눌러 작업 기록 보기</p></div>
+    <div class="fl-filter" role="group" aria-label="표시할 실행"><button type="button" data-flow-filter="all" aria-pressed="true">전체 <b>${lanes.length}</b></button><button type="button" data-flow-filter="issue" aria-pressed="false" title="선택한 실행이 실패했거나 대기 중인 프로젝트">${glyph(symbols.filter)}문제 구간 <b></b></button></div>
+    </header>
+    <div class="fl-grid"><div class="fl-columns"><span class="fl-project-col">프로젝트</span>
+    <div class="fl-stage-cols">${stages.map(([,name,mark])=>`<b>${icon(mark,16)}${name}</b>`).join('')}</div></div>
+    <div class="fl-lanes"></div></div>
+    <div class="fl-key" aria-label="경로 범례">${['success','running','failed','pending'].map(s=>`<span class="fl-s-${s}">${glyph(symbols[s])}${statusNames[s]}</span>`).join('')}</div>
+    <div class="fl-playback">
+      <div class="fl-buttons"><button type="button" data-flow-action="prev" aria-label="이전 이벤트" title="이전 이벤트">${glyph(symbols.prev)}</button><button type="button" class="fl-play" data-flow-action="play" aria-label="이벤트 순서로 재생" title="이벤트 순서로 재생">${glyph(symbols.play)}</button><button type="button" data-flow-action="next" aria-label="다음 이벤트" title="다음 이벤트">${glyph(symbols.next)}</button></div>
+      <div class="fl-seek"><div class="fl-scope" title="막대 높이는 30초마다 집계한 상태 변경 횟수입니다. 붉은 막대는 실패가 발생한 구간입니다."><div class="fl-bins" aria-hidden="true">${bars}</div><input type="range" min="0" max="1800" step="1" value="1800" aria-label="최근 30분 조회 시각"></div><div class="fl-scale"><time>${clock(start)}</time><time>${clock(now)}</time></div></div>
+      <div class="fl-timebox"><span>조회 시각 <small>KST</small></span><output id="${uid}-clock" aria-live="off"></output></div>
+    </div>`;
   container.replaceChildren(board);
-  const signal=new AbortController();
-  const keyMark=svg('<path d="M2 14h4l4-8h8M11 14h3l2-4h2"/><circle cx="2" cy="14" r="1"/><circle cx="18" cy="6" r="1"/>');
-  board.innerHTML=`<header class="fl-head"><div class="fl-heading"><span class="fl-mark">${keyMark}</span><h2 id="${uid}-title">배포 흐름</h2></div>
-    <p class="fl-subtitle">프로젝트별 최근 실행 · 흐름선을 눌러 상세 기록을 확인하세요.</p>
-    <div class="fl-legend" aria-label="단계 상태">${['success','running','failed','pending'].map(s=>`<span style="--fl-s:${color[s]}"><i>${glyph(s)}</i>${label[s]}</span>`).join('')}</div></header>
-    <div class="fl-grid"><div class="fl-columns"><span class="fl-project-col">프로젝트 <i>/</i> 실행</span>
-      <div class="fl-stage-cols">${stages.map(([,name])=>`<b>${name}</b>`).join('')}</div></div>
-      <div class="fl-lanes"></div></div>
-    <div class="fl-playback"><div class="fl-timebox"><span>조회 시각</span><output id="${uid}-clock"></output><small>KST</small></div>
-      <div class="fl-seek"><input type="range" min="0" max="1800" step="1" value="1800" aria-label="최근 30분 조회 시각" aria-describedby="${uid}-clock"><div><time>${clock(start)}</time><time>${clock(now)}</time></div></div>
-      <div class="fl-buttons"><button type="button" data-flow-action="prev" aria-label="이전 이벤트" title="이전 이벤트">${toolIcon('prev')}</button><button type="button" class="fl-play" data-flow-action="play" aria-label="이벤트 순서로 재생" title="이벤트 순서로 재생">${toolIcon('play')}</button><button type="button" data-flow-action="next" aria-label="다음 이벤트" title="다음 이벤트">${toolIcon('next')}</button></div></div>`;
+  const events=new AbortController();
+  const options={signal:events.signal};
   const rows=board.querySelector('.fl-lanes');
   const range=board.querySelector('input[type=range]');
   const play=board.querySelector('.fl-play');
-  const updateButtons=()=>{
-    play.innerHTML=toolIcon(timer?'pause':'play');
-    play.setAttribute('aria-label',timer?'재생 일시 정지':'이벤트 순서로 재생');
-    play.title=timer?'재생 일시 정지':'이벤트 순서로 재생';
-  };
-  function stop() {if(timer){clearInterval(timer);timer=null;} updateButtons();}
+  const toggle=board.querySelector('[data-flow-filter="issue"]');
+  let time=now, timer=null, onlyIssues=false;
 
+  function playing(on) {
+    if(timer!==null)clearInterval(timer);
+    timer=on?setInterval(()=>advance(1),900):null;
+    play.innerHTML=glyph(symbols[on?'pause':'play']);
+    play.setAttribute('aria-label',on?'재생 일시 정지':'이벤트 순서로 재생');
+    play.title=play.getAttribute('aria-label');
+  }
   function draw() {
     const focused=document.activeElement;
-    const restore=rows.contains(focused)?focused?.getAttribute('data-flow-select') || focused?.getAttribute('data-flow-project'):null;
-    const wasSelect=!!focused?.hasAttribute('data-flow-select');
+    const focusId=rows.contains(focused)?focused.dataset.flowSelect||focused.dataset.flowProject:null;
+    const wasSelect=focused?.hasAttribute('data-flow-select');
+    const frames=lanes.map(lane=>laneFrame(lane,time,overrides.get(lane.project.id)));
+    const issues=frames.filter(frame=>frame.overall==='failed'||frame.overall==='pending');
+    toggle.querySelector('b').textContent=issues.length;
+    toggle.setAttribute('aria-pressed',String(onlyIssues));
+    board.querySelector('[data-flow-filter="all"]').setAttribute('aria-pressed',String(!onlyIssues));
     board.querySelector('.fl-timebox output').textContent=clock(time,true);
     range.value=String(Math.round((time-start)/1000));
-    range.setAttribute('aria-valuetext',`${clock(time,true)} 한국 표준시`);
+    range.setAttribute('aria-valuetext',clock(time,true)+' 한국 표준시');
     range.style.setProperty('--fl-pct',`${100*(time-start)/(now-start)}%`);
     board.querySelector('[data-flow-action="prev"]').disabled=time<=start;
     board.querySelector('[data-flow-action="next"]').disabled=time>=now;
-    rows.innerHTML=lanes.map(({project,records})=>{
-      const eligible=records.filter(r=>Date.parse(r.createdAt)<=time);
-      const chosen=eligible.find(r=>r.id===overrides.get(project.id))||eligible[0];
-      const overall=stateAt(chosen,time);
-      const cells=stages.map(([stage])=>stageAt(chosen?.jobs.find(j=>j.stage===stage),time,overall));
-      const stageIndex=cells.findIndex(cell=>cell.state===overall);
-      const stageName=stageIndex>=0?stages[stageIndex][1]:'';
-      const brief=overall==='success'?'완료':stageName && ['running','failed','pending'].includes(overall)?
-        `${stageName} ${overall==='running'?'중':label[overall]}`:label[overall];
-      const text=chosen?`${project.name} #${chosen.id} ${label[overall]}. ${cells.map((c,i)=>`${stages[i][1]} ${label[c.state]}`).join(', ')}. 실행 상세 보기`:`${project.name} 이 시점의 실행 없음`;
-      const projectName=esc(project.name),projectId=esc(project.id);
-      const dropdown=chosen?`<label class="fl-select-wrap"><select data-flow-select="${projectId}" aria-label="${projectName} 실행 선택" title="이 시점의 다른 실행 선택">
-          ${eligible.map(r=>`<option value="${r.id}"${r.id===chosen.id?' selected':''}>#${r.id}</option>`).join('')}</select>${svg('<path d="m6 8 4 4 4-4"/>')}</label>`:'<span class="fl-no-run">실행 없음</span>';
-      const attrs=chosen?`data-detail="pipeline:${chosen.id}"${time<now?' data-flow-historical="true"':''}`:'disabled';
-      return `<div class="fl-lane"><div class="fl-project"><div class="fl-project-id"><button type="button" class="fl-name" ${attrs} tabindex="-1" title="${esc(text)}">${projectName}</button>
-        <div class="fl-runref">${dropdown}<small>${chosen?esc(chosen.ref):''}</small></div></div><span class="fl-brief fl-brief-${overall}">${brief}</span></div>
-        <button type="button" class="fl-track" data-flow-project="${projectId}" ${attrs} aria-label="${esc(text)}">${trackDrawing(cells)}</button></div>`;
-    }).join('');
-    if(restore)Array.from(rows.querySelectorAll(wasSelect?'select':'.fl-track')).find(el=>el.getAttribute(wasSelect?'data-flow-select':'data-flow-project')===restore)?.focus({preventScroll:true});
+    rows.innerHTML=(onlyIssues?issues:frames).map(frame=>drawLane(frame,time<now)).join('')||
+      `<p class="fl-empty">${icon('check',20)} 이 시각에 실패하거나 대기 중인 실행이 없습니다.</p>`;
+    if(focusId) {
+      const key=wasSelect?'flowSelect':'flowProject';
+      const target=[...rows.querySelectorAll(wasSelect?'select':'.fl-track')].find(el=>el.dataset[key]===focusId);
+      (target||toggle).focus({preventScroll:true});
+    }
   }
   function advance(direction) {
-    const n=direction>0?times.find(t=>t>time):times.findLast(t=>t<time);
-    if(n!==undefined)time=n;
+    const moment=direction>0?times.find(t=>t>time):times.findLast(t=>t<time);
+    if(moment!==undefined)time=moment;
     draw();
-    if(time===now && direction>0)stop();
+    if(time===now && direction>0)playing(false);
   }
-  board.addEventListener('click',e=>{
-    if(e.target.closest('[data-detail]')) {stop();return;}
-    const action=e.target.closest('[data-flow-action]')?.dataset.flowAction;
-    if(!action) return;
+  board.addEventListener('click',event=>{
+    if(event.target.closest('[data-detail]')){playing(false);return;}
+    const filter=event.target.closest('[data-flow-filter]');
+    if(filter){playing(false);onlyIssues=filter.dataset.flowFilter==='issue';draw();return;}
+    const action=event.target.closest('[data-flow-action]')?.dataset.flowAction;
+    if(!action)return;
     if(action==='play') {
-      if(timer){stop();return;}
+      if(timer!==null){playing(false);return;}
       if(time===now)time=start;
-      overrides.clear();draw();
-      timer=setInterval(()=>advance(1),900);
-      updateButtons();
-    } else {stop();advance(action==='next'?1:-1);}
-  },{signal:signal.signal});
-  board.addEventListener('input',e=>{
-    if(e.target!==range)return;
-    stop();overrides.clear();time=start+Number(range.value)*1000;draw();
-  },{signal:signal.signal});
-  board.addEventListener('change',e=>{
-    if(!e.target.matches('[data-flow-select]'))return;
-    stop();overrides.set(e.target.dataset.flowSelect,Number(e.target.value));draw();
-  },{signal:signal.signal});
-  board.addEventListener('focusin',e=>{if(rows.contains(e.target)&&timer)stop();},{signal:signal.signal});
+      overrides.clear();
+      draw();
+      playing(true);
+    } else {
+      playing(false);
+      advance(action==='next'?1:-1);
+    }
+  },options);
+  board.addEventListener('input',event=>{
+    if(event.target!==range)return;
+    playing(false);overrides.clear();time=start+Number(range.value)*1000;draw();
+  },options);
+  board.addEventListener('change',event=>{
+    if(!event.target.matches('[data-flow-select]'))return;
+    playing(false);overrides.set(event.target.dataset.flowSelect,Number(event.target.value));draw();
+  },options);
+  board.addEventListener('focusin',event=>{if(rows.contains(event.target)&&timer!==null)playing(false);},options);
+  document.addEventListener('visibilitychange',()=>{if(document.hidden && timer!==null)playing(false);},options);
+  const visibility=new IntersectionObserver(([entry])=>{
+    board.toggleAttribute('data-offscreen',!entry.isIntersecting);
+  });
+  visibility.observe(board);
   draw();
-  return ()=>{stop();signal.abort();};
+  return ()=>{playing(false);visibility.disconnect();events.abort();};
 }
